@@ -1,6 +1,7 @@
 # Release info for the adult variant: `python -m arcasleep_bidoze.release card adult <training dir> <bundle dir> --info cards/bidoze-adult.toml --seeds 0 1 2`
 repo = "arcascope/arcasleep-bidoze-adult"
 card = "bidoze-adult.md"   # authored Markdown, relative to this file
+model_card = "bidoze-adult-model.md"   # opens the generated "Model" section
 audience = "Adults"
 # The glance score comes from the SleepAccel cross-validation, never from the clinical holdout.
 headline = "SleepAccel"
