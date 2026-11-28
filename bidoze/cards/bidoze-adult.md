@@ -53,16 +53,24 @@ Output columns:
 
 Wearanize+ nights were each scored by two independent human scorers. On the
 90 nights with both scorings, scorer 2's sleep/wake κ against scorer 1 is
-0.602, with wake specificity 95.2%. BiDoze cross-validation (each night scored
-by models trained on the other Wearanize+ participants):
+0.602 and 4-stage κ 0.732, with wake specificity 95.2%. BiDoze scored in two
+ways: by the release recipe trained without any Wearanize+ night (held out;
+its stage divisor comes from its own training nights), and by cross-validation (each night scored by models trained on the other
+Wearanize+ participants):
 
-| Reference | Sleep/wake κ | Model − scorer 2 vs scorer 1 | Wake specificity |
-|:---|--:|:---|--:|
-| Scorer 1 | 0.636 | +0.034 (95% CI +0.003 to +0.065) | 79.8% |
-| Scorer 2 | 0.609 | +0.008 (95% CI −0.021 to +0.036) | 56.9% |
+| Trained on | Reference | Sleep/wake κ | Model − scorer 2 vs scorer 1 | 4-stage κ | Wake specificity |
+|:---|:---|--:|:---|--:|--:|
+| No Wearanize+ night | Scorer 1 | 0.614 | +0.012 (95% CI −0.020 to +0.044) | 0.400 | 79.1% |
+| No Wearanize+ night | Scorer 2 | 0.598 | −0.004 (95% CI −0.034 to +0.026) | 0.416 | 56.7% |
+| Other Wearanize+ participants | Scorer 1 | 0.636 | +0.034 (95% CI +0.003 to +0.065) | 0.439 | 79.8% |
+| Other Wearanize+ participants | Scorer 2 | 0.609 | +0.008 (95% CI −0.021 to +0.036) | 0.452 | 56.9% |
 
-- Against scorer 1 the model's κ is higher than the second scorer's (the
-  interval excludes 0); against scorer 2 the difference is not significant.
+- Trained without Wearanize+, the model's sleep/wake κ against either scorer
+  is not significantly different from scorer 2's κ against scorer 1 (both
+  intervals include 0).
+- With other Wearanize+ participants in training, κ against scorer 1 is
+  higher than the second scorer's (the interval excludes 0); against scorer 2
+  the difference is not significant.
 - Wake specificity is far below the 95.2% of scorer 2 against scorer 1.
   Scorer 2 calls more wake than scorer 1, so wake specificity against scorer 2
   is lower for any model.

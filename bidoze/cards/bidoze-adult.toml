@@ -18,6 +18,12 @@ model was trained on all four cohorts and scored on SleepAccel-Clinical, \
 which no model trained on. Recordings are scored as the bundle scores them: \
 8-hour windows every hour, summed sleep probability ≥ 0.5, stage divisor."""
 
+# Top-table rows from the hold-out models (bidoze/results/2026-11-28-bidoze-v030-holdouts: release recipe trained
+# without Wearanize+, or without SleepAccel; tables/wplus_summary.csv, tables/sleepaccel_summary.csv).
+[scores]
+"Wearanize+, held out" = "Sleep/wake κ **0.614** vs scorer 1, **0.598** vs scorer 2 (scorer 2 vs scorer 1: 0.602); 4-stage κ 0.400 vs scorer 1, 0.416 vs scorer 2 (scorer 2 vs scorer 1: 0.732). 90 nights; models trained without Wearanize+"
+"SleepAccel, held out" = "Sleep/wake κ **0.595**; 4-stage κ 0.437. 28 nights; models trained without SleepAccel"
+
 [cohorts]
 SleepAccel = "healthy adults; cross-validation"
 "Wearanize+" = "adults, recorded with an Empatica E4; cross-validation"
