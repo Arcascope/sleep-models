@@ -23,7 +23,7 @@ def fitted():
 
 
 def _summaries():
-    metric = {"nights": 30, "k_sw": 0.6, "k4": 0.4, "sens": 0.95, "spec": 0.7, "k_sw_minus_human": -0.01}
+    metric = {"nights": 30, "k_sw": 0.6, "k4": 0.4, "sens": 0.95, "spec": 0.7, "f1": 0.95, "k_sw_minus_human": -0.01}
     bounds = {f"{m}_{b}": v for m, v in metric.items() if m != "nights" for b in ("lo", "hi")}
     wplus = pd.DataFrame(
         [{"arm": "tree", "pad": p, "ref": r, **metric, **bounds} for p in ("unpadded", "padded") for r in ("s1", "s2")]

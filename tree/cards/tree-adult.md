@@ -98,7 +98,7 @@ One CSV row per 30-s epoch from the first sample: `epoch`, `epoch_start_s` (seco
 
 {sleepaccel}
 
-How these were computed: per-night κ, sensitivity and specificity, averaged over three training seeds, then over nights; 95% participant-bootstrap intervals. "Continuous" adds real daytime wake recorded on other wrists before and after the night, as a continuous recording has. The released model (seed 0) is trained on all four cohorts.
+How these were computed: per-night κ, sensitivity, specificity and sleep F1 (sleep as the positive class), averaged over three training seeds, then over nights; 95% participant-bootstrap intervals. "Continuous" adds real daytime wake recorded on other wrists before and after the night, as a continuous recording has. The released model (seed 0) is trained on all four cohorts.
 
 ## Limitations
 

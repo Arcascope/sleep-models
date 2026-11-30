@@ -6,7 +6,7 @@ numbers. :func:`write_bundle` takes the numbers as tables, so the card cannot dr
 
 ``wplus``       Wearanize+ rows of models trained without Wearanize+, one per ``pad`` (``unpadded``, ``padded``) and
                 ``ref`` (``s1``, ``s2``), plus the second scorer's row (``arm == "human"``, ``pad == "unpadded"``,
-                ``ref == "s1"``). Columns ``nights``, ``k_sw``, ``k4``, ``sens``, ``spec``, each with ``_lo`` / ``_hi``
+                ``ref == "s1"``). Columns ``nights``, ``k_sw``, ``k4``, ``sens``, ``spec``, ``f1`` (sleep F1), each with ``_lo`` / ``_hi``
                 bounds where an interval is shown, and ``k_sw_minus_human`` with its bounds.
 ``sleepaccel``  SleepAccel rows of models trained without SleepAccel, one per ``pad``; the same columns, no ``ref``.
 ``nodes``       :func:`arcasleep_tree.importance.split_nodes` of the released booster.
@@ -50,19 +50,19 @@ def _wrow(wplus: pd.DataFrame, pad: str, ref: str, human: bool = False):
 def _performance(wplus: pd.DataFrame, sleepaccel: pd.DataFrame) -> tuple[str, str]:
     h = _wrow(wplus, "unpadded", "s1", human=True)
     lines = [
-        "| Recording | Compared with | Sleep/wake κ | Model − second scorer | 4-stage κ | Sleep sensitivity | Wake specificity |",
-        "|:---|:---|--:|--:|--:|--:|--:|",
+        "| Recording | Compared with | Sleep/wake κ | Model − second scorer | 4-stage κ | Sleep sensitivity | Wake specificity | Sleep F1 |",
+        "|:---|:---|--:|--:|--:|--:|--:|--:|",
     ]
     for pad, label in _PADS:
         for ref, who in (("s1", "scorer 1"), ("s2", "scorer 2")):
             r = _wrow(wplus, pad, ref)
             gap = f"{_d(r.k_sw_minus_human)} [{_d(r.k_sw_minus_human_lo)}, {_d(r.k_sw_minus_human_hi)}]"
-            lines.append(f"| {label} | {who} | {_ci(r, 'k_sw')} | {gap} | {_k(r.k4)} | {_pct(r.sens)} | {_pct(r.spec)} |")
-    lines.append(f"| Second scorer | scorer 1 | {_ci(h, 'k_sw')} | | {_k(h.k4)} | {_pct(h.sens)} | {_pct(h.spec)} |")
-    sa = ["| Recording | Sleep/wake κ | 4-stage κ | Sleep sensitivity | Wake specificity |", "|:---|--:|--:|--:|--:|"]
+            lines.append(f"| {label} | {who} | {_ci(r, 'k_sw')} | {gap} | {_k(r.k4)} | {_pct(r.sens)} | {_pct(r.spec)} | {_pct(r.f1)} |")
+    lines.append(f"| Second scorer | scorer 1 | {_ci(h, 'k_sw')} | | {_k(h.k4)} | {_pct(h.sens)} | {_pct(h.spec)} | {_pct(h.f1)} |")
+    sa = ["| Recording | Sleep/wake κ | 4-stage κ | Sleep sensitivity | Wake specificity | Sleep F1 |", "|:---|--:|--:|--:|--:|--:|"]
     for pad, label in _PADS:
         r = sleepaccel[sleepaccel.pad == pad].iloc[0]
-        sa.append(f"| {label} | {_ci(r, 'k_sw')} | {_ci(r, 'k4')} | {_pct(r.sens)} | {_pct(r.spec)} |")
+        sa.append(f"| {label} | {_ci(r, 'k_sw')} | {_ci(r, 'k4')} | {_pct(r.sens)} | {_pct(r.spec)} | {_pct(r.f1)} |")
     return "\n".join(lines), "\n".join(sa)
 
 
