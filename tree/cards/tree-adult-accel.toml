@@ -1,0 +1,10 @@
+# Card text of Arcascope/arcasleep-tree-adult-accel; numbers come from arcasleep_tree.release.write_bundle.
+repo = "arcasleep-tree-adult-accel"
+card = "tree-adult.md"
+title_inputs = "wrist accelerometer"
+other = "arcasleep-tree-adult-heartrate"
+other_inputs = "accelerometer and heart rate"
+hr_input = ""
+hr_flag = ""
+hr_short = ""
+hr_groups = ""

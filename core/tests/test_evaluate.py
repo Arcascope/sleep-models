@@ -269,7 +269,7 @@ def _placeholder_checkpoint(path: Path) -> Path:
 
 
 def _fake_evaluate_subject(
-    model, bundle, *, target_x_length, target_y_length, num_classes, return_context=False
+    model, bundle, *, target_x_length, target_y_length, num_classes, return_context=False, window_step=None
 ):
     """All-wake truth and prediction, at the fixed lengths the real one pads to."""
     y_true = np.zeros(target_y_length, dtype=np.int64)
@@ -696,7 +696,7 @@ def test_sib_filter_without_anglez_in_the_cache_is_refused_before_scoring(tmp_pa
 
 
 def _fake_graded_subject(
-    model, bundle, *, target_x_length, target_y_length, num_classes, return_context=False
+    model, bundle, *, target_x_length, target_y_length, num_classes, return_context=False, window_step=None
 ):
     """Half wake, half light; the sleep probability climbs across the night."""
     y_true = np.array([0, 1] * (target_y_length // 2), dtype=np.int64)
