@@ -269,7 +269,7 @@ def _placeholder_checkpoint(path: Path) -> Path:
 
 
 def _fake_evaluate_subject(
-    model, bundle, *, target_x_length, target_y_length, num_classes, return_context=False
+    model, bundle, *, target_x_length, target_y_length, num_classes, return_context=False, window_step=None
 ):
     """All-wake truth and prediction, at the fixed lengths the real one pads to."""
     y_true = np.zeros(target_y_length, dtype=np.int64)
