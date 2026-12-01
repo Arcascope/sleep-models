@@ -246,13 +246,7 @@ def _hypnogram_renderer(config: RunConfig):
             ) from exc
         raise
 
-    processing = config.processing
-    feature_kind = "embedding" if getattr(processing, "type", None) == "healthssl" else "spectrogram"
-    channel_names = (
-        ["HealthSSL dim"]
-        if feature_kind == "embedding"
-        else getattr(processing, "spectral_channels", None)
-    )
+    channel_names = getattr(config.processing, "spectral_channels", None)
 
     def render(output_path: Path, inputs, probs, labels, title_prefix) -> dict[str, float]:
         return render_subject_hypnogram(
@@ -262,7 +256,7 @@ def _hypnogram_renderer(config: RunConfig):
             labels=labels,
             title_prefix=title_prefix,
             channel_names=channel_names,
-            feature_kind=feature_kind,
+            feature_kind="spectrogram",
         )
 
     return render
@@ -373,6 +367,7 @@ def score_cohort(
     )
 
     model = config.family.load_checkpoint(checkpoint, input_shape=input_shape)
+    window_step = config.family.scoring_window_step(config)
     scored_subjects: list[ScoredSubject] = []
     truncated: list[str] = []
     hypnograms: Dict[str, str] = {}
@@ -381,7 +376,7 @@ def score_cohort(
     for ref, bundle in subjects.items():
         name = f"{ref.dataset_name}/{ref.subject_id}"
         epochs = int(bundle.y.shape[1])
-        if epochs > x_length:
+        if window_step is None and epochs > x_length:
             truncated.append(name)
             warnings.warn(
                 f"{name}: {epochs} epochs exceeds the model's {x_length}-epoch "
@@ -396,6 +391,7 @@ def score_cohort(
             target_y_length=y_length,
             num_classes=num_classes,
             return_context=renderer is not None,
+            window_step=window_step,
         )
         if renderer is not None:
             y_true, y_pred_proba, inputs, labels = scored
@@ -409,7 +405,7 @@ def score_cohort(
         if ggir_sib_filter:
             try:
                 y_pred_proba, sib_demoted[name] = apply_sib_filter(
-                    y_pred_proba, bundle.anglez_5s[0], min(epochs, x_length)
+                    y_pred_proba, bundle.anglez_5s[0], epochs if window_step is not None else min(epochs, x_length)
                 )
             except Exception as exc:
                 raise ValueError(

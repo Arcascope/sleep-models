@@ -46,6 +46,7 @@ from pisces_lite.datasets.constants import (
 from pisces_lite.datasets.data_set_object import DataSetObject
 
 from arcasleep.data.constants import MIN_SCORED_MINUTES
+from arcasleep.data.excluded import is_excluded
 from arcasleep.data.pseudonyms import cache_ids, load_pseudonym_key, pseudonym
 from arcasleep.processing import clean_accelerometer_rows
 from arcasleep_tree import features
@@ -412,6 +413,7 @@ def wearanize(root: Path) -> DataSetObject:
     )
 
 
+WEAVER_DATASET = "weaver_revised"
 WEAVER_DEVICES = ("apple", "fitbit", "actigraph", "garmin", "axivity", "pixel")
 WEAVER_PSG_FIELDS = ("time", "epoch", "bp", "stg")
 
@@ -453,7 +455,8 @@ def weaver(root: Path) -> DataSetObject:
     """Weaver (revised): one CSV per child's night with every wrist device and the PSG on one clock.
 
     Each device's recording is its own id, ``<child>_<device>_n<night>``. A device without a
-    heart-rate column has no heart rate.
+    heart-rate column has no heart rate. Recordings in
+    :data:`arcasleep.data.excluded.EXCLUDED_RECORDINGS` are left out.
     """
     nights: dict[str, tuple[Path, str, dict[str, str]]] = {}
     for path in sorted((root / "raw").glob("*.csv")):
@@ -462,8 +465,11 @@ def weaver(root: Path) -> DataSetObject:
             continue
         child, night = path.stem.rsplit("_n", 1)
         for device in WEAVER_DEVICES:
+            id_ = f"{child}_{device}_n{night}"
+            if is_excluded(WEAVER_DATASET, id_):
+                continue
             if all(f"{device}{c}" in columns for c in ("time", "x", "y", "z")):
-                nights[f"{child}_{device}_n{night}"] = (path, device, columns)
+                nights[id_] = (path, device, columns)
 
     def accelerometer(id_: str) -> pd.DataFrame:
         path, device, columns = nights[id_]
@@ -479,7 +485,7 @@ def weaver(root: Path) -> DataSetObject:
         return _weaver_read(path, columns, keys, HR_COLUMNS)
 
     return data_set(
-        "weaver_revised",
+        WEAVER_DATASET,
         root,
         nights,
         accelerometer=accelerometer,
@@ -551,15 +557,29 @@ def align_uncropped(
     return accel, labels, float(start)
 
 
-def recording_table(
-    data_set: DataSetObject, subject: str, inputs: dict
-) -> tuple[pd.DataFrame, np.ndarray]:
-    """The feature columns of one recording and its raw labels per epoch."""
+@dataclass
+class Stream:
+    """One recording on the 25 Hz grid: ``acc25`` (g) and ``valid25``, heart rate (``hr_t`` in
+    seconds from the start of epoch 0, ``hr_bpm``), raw labels per epoch, the time of epoch 0
+    and of the first PSG epoch on the PSG clock."""
+
+    acc25: np.ndarray
+    valid25: np.ndarray
+    hr_t: np.ndarray
+    hr_bpm: np.ndarray
+    labels: np.ndarray
+    t0: float
+    psg_origin: float
+
+
+def recording_stream(data_set: DataSetObject, subject: str, inputs: dict) -> Stream:
+    """The 25 Hz stream, heart rate and labels that :func:`recording_table` computes features of."""
     accel = data_set.get_feature_data(ACCELEROMETER, subject)
     psg = data_set.get_feature_data(PSG, subject)
     hr = data_set.get_feature_data(HEARTRATE, subject)
     if accel is None or psg is None:
         raise ValueError("no accelerometer or PSG")
+    psg_origin = float(psg[TIMESTAMP_COL].min())
     cleaned = pd.DataFrame(clean_accelerometer_rows(accel.to_numpy()), columns=accel.columns)
     if inputs["uncropped"]:
         cleaned, labels, t0 = align_uncropped(cleaned, psg)
@@ -570,10 +590,24 @@ def recording_table(
     rows = cleaned.to_numpy(dtype=np.float64)
     acc25, valid25 = features.to_25hz(rows[:, 0], rows[:, 1:4], t0, labels.size)
     hr = hr.dropna()
-    table = features.compute_features(
-        acc25, valid25, hr[TIMESTAMP_COL].to_numpy(float) - t0, hr[HR_COL].to_numpy(float), inputs
+    return Stream(
+        acc25,
+        valid25,
+        hr[TIMESTAMP_COL].to_numpy(float) - t0,
+        hr[HR_COL].to_numpy(float),
+        labels,
+        t0,
+        psg_origin,
     )
-    return table, labels
+
+
+def recording_table(
+    data_set: DataSetObject, subject: str, inputs: dict
+) -> tuple[pd.DataFrame, np.ndarray]:
+    """The feature columns of one recording and its raw labels per epoch."""
+    s = recording_stream(data_set, subject, inputs)
+    table = features.compute_features(s.acc25, s.valid25, s.hr_t, s.hr_bpm, inputs)
+    return table, s.labels
 
 
 _STATE: dict = {}

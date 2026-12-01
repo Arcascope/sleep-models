@@ -1,0 +1,11 @@
+# Card text of Arcascope/arcasleep-tree-adult-heartrate; numbers come from arcasleep_tree.release.write_bundle.
+repo = "arcasleep-tree-adult-heartrate"
+card = "tree-adult.md"
+title_inputs = "wrist accelerometer and heart rate"
+other = "arcasleep-tree-adult-accel"
+other_inputs = "accelerometer only"
+hr_input = """- **Heart rate (required for this model).** A CSV of `t, bpm` on the accelerometer's clock, one row per reading, passed with `--heart-rate`. Epochs without a reading are scored with heart rate missing.
+"""
+hr_flag = " --heart-rate night_hr.csv"
+hr_short = " and heart rate"
+hr_groups = """ "Heart rate" also includes the baseline heart rate and the inputs that count heart-rate readings and flag missing heart rate; "Heart-rate variability" is the standard deviation of heart rate within the epoch or a window."""
