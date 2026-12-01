@@ -117,24 +117,30 @@ class ReleaseInfo:
 
     ``repo``           Hub repository the card is titled for, e.g. ``org/name``
     ``card``           authored Markdown, relative to the TOML (what ``--card`` takes)
+    ``model_card``     authored Markdown, relative to the TOML, that opens the generated
+                       "Model" section (a figure, a size table)
     ``audience``       the glance table's "For" row
     ``protocol``       paragraph describing how the reported numbers were produced
     ``require_cv``     the glance score must come from the pooled ``cv`` cohort
     ``headline``       the cohort the glance score comes from, and the first one listed, in
                        place of ``cv``; the card has no glance score when it is missing
     ``[cohorts]``      cohort name -> one-line description for the performance section
+    ``[scores]``       row label -> text: glance rows that replace the generated "Score" row,
+                       for scores computed outside the bundle's metrics (e.g. held-out models)
     """
 
     repo: str | None = None
     card: Path | None = None
+    model_card: Path | None = None
     audience: str | None = None
     protocol: str | None = None
     require_cv: bool = False
     headline: str | None = None
     cohorts: Mapping[str, str] = field(default_factory=dict)
+    scores: Mapping[str, str] = field(default_factory=dict)
 
 
-_INFO_KEYS = frozenset({"repo", "card", "audience", "protocol", "require_cv", "headline", "cohorts"})
+_INFO_KEYS = frozenset({"repo", "card", "model_card", "audience", "protocol", "require_cv", "headline", "cohorts", "scores"})
 
 
 def load_release_info(path: Path | str) -> ReleaseInfo:
@@ -152,11 +158,13 @@ def load_release_info(path: Path | str) -> ReleaseInfo:
     return ReleaseInfo(
         repo=raw.get("repo"),
         card=path.parent / raw["card"] if "card" in raw else None,
+        model_card=path.parent / raw["model_card"] if "model_card" in raw else None,
         audience=raw.get("audience"),
         protocol=raw.get("protocol"),
         require_cv=bool(raw.get("require_cv", False)),
         headline=raw.get("headline"),
         cohorts=dict(raw.get("cohorts", {})),
+        scores=dict(raw.get("scores", {})),
     )
 
 
@@ -630,19 +638,29 @@ def _quickstart(
     repo_id: str,
     local_dir: str,
     stage_names: Sequence[str],
+    sleep_tree: bool = False,
 ) -> list[str]:
     """Raw accelerometer file in, per-epoch stages out: the card's main use case.
 
     The prose lives in ``templates/quickstart.md`` so it can be edited as
     Markdown; ``$family``, ``$repo_id``, ``$local_dir``, ``$columns`` and
-    ``$n_stages`` are filled from the bundle.
+    ``$n_stages`` are filled from the bundle, and ``$keep_rule`` and ``$keep_track``
+    from whether the bundle holds a sleep/wake tree (``sleep_tree``).
     """
+    if sleep_tree:
+        keep_rule = "unless the bundled sleep/wake tree also calls sleep (`is_tree_sleep`)"
+        keep_track = "tree sleep"
+    else:
+        keep_rule = "unless the wrist was still for at least 5 minutes (`is_sib`)"
+        keep_track = "SIB"
     text = Template(_template_path("quickstart").read_text()).safe_substitute(
         family=family,
         repo_id=repo_id,
         local_dir=local_dir,
         columns=", ".join(stage_names),
         n_stages=len(stage_names),
+        keep_rule=keep_rule,
+        keep_track=keep_track,
     )
     return [*text.rstrip("\n").split("\n"), ""]
 
@@ -786,6 +804,7 @@ def _model_card(
     evaluation: Mapping[str, Any] | None,
     summary: Mapping[str, Any] | None,
     authored_card: str | None,
+    authored_model: str | None = None,
     info: ReleaseInfo = ReleaseInfo(),
     grid_asset: str | None = None,
     parameter_count: int | None = None,
@@ -808,6 +827,7 @@ def _model_card(
     A ``config`` with ``members`` and ``stage_divisor`` (an ensemble bundle) gets a
     description of how the members are combined; ``parameter_count`` is the weights of
     all members together. ``generated_by`` names the command shown in the card's footer.
+    ``authored_model`` is inserted verbatim at the top of the "Model" section.
     """
     reviewed = authored_card is not None
     labels = _label_map(config)
@@ -833,7 +853,8 @@ def _model_card(
         "",
         "**Sleep stages from triaxial accelerometer recordings.**  ",
         "4-class sleep stage prediction, metric reports, and hypnograms. ",
-        "Built with a focus on sleep-wake."
+        "Built with a focus on sleep-wake.",
+        "",
     ]
 
     fs = preprocessing.get("fs")
@@ -848,7 +869,9 @@ def _model_card(
     if info.audience:
         glance.insert(1, ("For", info.audience))
     score = _glance_score(summary, require_cv=info.require_cv, headline=info.headline)
-    if score:
+    if info.scores:
+        glance += list(info.scores.items())
+    elif score:
         glance.append(("Score", score))
     glance.append(
         (
@@ -863,7 +886,7 @@ def _model_card(
     lines.append("|:---|:---|")
     lines += [f"| **{key}** | {value} |" for key, value in glance[1:]]
     lines.append("")
-    lines += _quickstart(family.name, repo_id, local_dir, stage_names)
+    lines += _quickstart(family.name, repo_id, local_dir, stage_names, sleep_tree="sleep_tree" in config)
     lines += _performance(info, metrics, evaluation, summary, grid_asset)
 
     if reviewed:
@@ -881,6 +904,8 @@ def _model_card(
     lines += _outputs(stage_names)
 
     lines += ["## Model", ""]
+    if authored_model:
+        lines += [authored_model.strip(), ""]
     members = int(config.get("members", 1))
     lines += family.describe_architecture(
         config, None if parameter_count is None else parameter_count // members
@@ -1058,6 +1083,13 @@ def _collect_assets(
         return match.group(0).replace(src, rel, 1)
 
     return _MD_IMAGE.sub(rewrite, card_text), tuple(assets)
+
+
+def _read_authored(path: Path, output_dir: Path) -> tuple[str, tuple[str, ...]]:
+    """An authored Markdown file's text and assets, copied into ``output_dir``."""
+    if not path.is_file():
+        raise FileNotFoundError(f"no such card file: {path}")
+    return _collect_assets(path.read_text(), path.parent, output_dir)
 
 
 def _bundle_relpaths(directory: Path) -> list[str]:
@@ -1283,6 +1315,8 @@ def build_release_bundle(
     members: Sequence[Mapping[str, Any]] | None = None,
     stage_divisor: Mapping[str, float] | None = None,
     extra_provenance: Mapping[str, Any] | None = None,
+    window_step: int | None = None,
+    sleep_tree: Path | str | None = None,
     overwrite: bool = False,
 ) -> ReleaseBundle:
     """Build the release bundle from ``training_dir`` into ``output_dir``.
@@ -1301,7 +1335,10 @@ def build_release_bundle(
     ``member0/``, ``member1/``, and so on; ``config.json`` gets ``"members": N``, and
     ``provenance.json`` a ``members`` list of each one's seed, epoch and checkpoint
     hash. ``stage_divisor`` (light, deep and REM, by name) goes in ``config.json``,
-    and ``extra_provenance`` is added to ``provenance.json``.
+    and ``extra_provenance`` is added to ``provenance.json``. ``window_step`` (epochs)
+    goes in ``config.json`` as the overlapping-window step ``predict`` scores the
+    bundle with. ``sleep_tree`` is a tree model file copied in as the sleep/wake tree
+    of the sleep filter (:data:`arcasleep.predict.SLEEP_TREE_FILE`).
 
     ``info`` is a release-info TOML (:class:`ReleaseInfo`) describing the
     variant: its repo, audience, protocol, cohort descriptions and authored
@@ -1372,6 +1409,16 @@ def build_release_bundle(
         bundle_config["members"] = len(models)
     if stage_divisor is not None:
         bundle_config["stage_divisor"] = {name: float(value) for name, value in stage_divisor.items()}
+    if window_step is not None:
+        bundle_config["window_step"] = int(window_step)
+    extra_files: list[str] = []
+    if sleep_tree is not None:
+        from arcasleep.predict import SLEEP_TREE_FILE
+        from arcasleep_tree import tree as sleep_tree_model
+
+        sleep_tree_model.save(sleep_tree_model.load(sleep_tree), output_dir / SLEEP_TREE_FILE)
+        extra_files.append(SLEEP_TREE_FILE)
+        bundle_config["sleep_tree"] = SLEEP_TREE_FILE
 
     _write_json(output_dir / "config.json", bundle_config)
     _write_json(output_dir / "preprocessing.json", preprocessing)
@@ -1444,6 +1491,10 @@ def build_release_bundle(
             card_path.read_text(), card_path.parent, output_dir
         )
         asset_list.extend(authored_assets)
+    authored_model: str | None = None
+    if release_info.model_card is not None:
+        authored_model, model_assets = _read_authored(release_info.model_card, output_dir)
+        asset_list.extend(model_assets)
 
     # The comparison grid is generated from the summary, whether it was supplied
     # as a metrics_summary.csv or discovered from the phase's own results CSV.
@@ -1464,6 +1515,7 @@ def build_release_bundle(
         evaluation=phase_eval,
         summary=summary,
         authored_card=authored_text,
+        authored_model=authored_model,
         info=release_info,
         grid_asset=grid_asset,
         parameter_count=parameter_count,
@@ -1473,7 +1525,9 @@ def build_release_bundle(
 
     # Assets are checksummed alongside the fixed bundle files so a tampered
     # figure is caught by verify_bundle and travels in the same upload commit.
-    checksummed = [name for name in BUNDLE_FILES if name != "checksums.sha256"] + list(assets)
+    checksummed = (
+        [name for name in BUNDLE_FILES if name != "checksums.sha256"] + extra_files + list(assets)
+    )
     (output_dir / "checksums.sha256").write_text(_checksums(output_dir, checksummed))
 
     return ReleaseBundle(
@@ -1548,6 +1602,10 @@ def write_bundle_card(
             release_info.card.read_text(), release_info.card.parent, bundle_dir
         )
         asset_list.extend(authored_assets)
+    authored_model: str | None = None
+    if release_info.model_card is not None:
+        authored_model, model_assets = _read_authored(release_info.model_card, bundle_dir)
+        asset_list.extend(model_assets)
     grid_asset = _draw_metrics_grid(_grid_table(metrics_summary), bundle_dir, label=grid_label)
     asset_list.append(grid_asset)
     assets = tuple(dict.fromkeys(asset_list))
@@ -1563,6 +1621,7 @@ def write_bundle_card(
         evaluation=None,
         summary=_summary_metrics(metrics_summary),
         authored_card=authored_text,
+        authored_model=authored_model,
         info=release_info,
         grid_asset=grid_asset,
         parameter_count=load_bundle_model(bundle_dir).parameter_count(),
