@@ -77,6 +77,10 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--stop-steps", type=int, default=700)
     p.add_argument("--smoothing-steps", type=int, default=350)
     p.add_argument("--max-steps", type=int, default=6000)
+    p.add_argument("--correct-every", type=int, default=0,
+                   help="after every k-th member (from the second), fine-tune all members together (0: never)")
+    p.add_argument("--correct-lr", type=float, default=3e-4)
+    p.add_argument("--correct-max-steps", type=int, default=3000)
     return p.parse_args()
 
 
@@ -241,6 +245,92 @@ def fit_member(module, cfg, args, training, sampler, eval_batch, eval_offsets, m
                          eval_kappa=float(best[1]), start_loss=float(start_loss), start_kappa=float(start_kappa))
 
 
+def correct_chain(module, args, training, sampler, eval_batch, members: list, seed: int, log) -> tuple[list, dict]:
+    """Fine-tune all members together on the balanced loss of nu * (f_0 + ... + f_m), every member live.
+
+    Early-stopped on the eval share's class-averaged cross-entropy of the chain; the start (members unchanged)
+    is a candidate, so the chain cannot get worse on the eval share.
+    """
+    nu = args.nu
+    rng = np.random.default_rng(seed)
+    key = jax.random.PRNGKey(seed)
+    tx = optax.inject_hyperparams(optax.adamw)(learning_rate=args.correct_lr, b1=0.9, b2=0.999, eps=1e-8,
+                                               weight_decay=0.0)
+    opt_state = tx.init(members)
+    groups = sleep_wake_stage_map(4)
+    beta = training.balance_beta
+
+    def chain_logits(ps, xb, train, k=None):
+        zero = jnp.zeros((*xb.shape[:2], 4), jnp.float32)
+        outs = []
+        for i, p in enumerate(ps):
+            rngs = {"dropout": jax.random.fold_in(k, i)} if train else None
+            outs.append(module.apply({"params": p}, xb, zero, train=train, rngs=rngs))
+        stages = nu * sum(o[..., :4] for o in outs)
+        return jnp.concatenate([stages, outs[0][..., 4:]], axis=-1)
+
+    @jax.jit
+    def step(ps, opt_state, xb, yb, wb, sb, k):
+        def loss_fn(q):
+            logits = chain_logits(q, xb, True, k)
+            log_probs = grouped_logits(jax.nn.log_softmax(logits, axis=-1), groups)
+            return weighted_balanced_cross_entropy(logits, yb, wb, sb, log_probs, 5, beta)
+
+        loss, grads = jax.value_and_grad(loss_fn)(ps)
+        updates, opt_state = tx.update(grads, opt_state, ps)
+        return optax.apply_updates(ps, updates), opt_state, loss
+
+    eval_apply = jax.jit(lambda ps, xb: chain_logits(ps, xb, False))
+
+    def evaluate(ps) -> float:
+        ce_sum, ce_n = np.zeros(4), np.zeros(4)
+        for i in range(0, eval_batch.x.shape[0], 4):
+            sl = slice(i, i + 4)
+            lg = np.asarray(eval_apply(ps, jnp.asarray(eval_batch.x[sl])))
+            y = eval_batch.labels[sl]
+            scored = (y >= 0) & (y < 4)
+            logp = log_softmax(lg[scored][:, :4].astype(np.float64), axis=-1)
+            ys = y[scored]
+            np.add.at(ce_sum, ys, -logp[np.arange(len(ys)), ys])
+            np.add.at(ce_n, ys, 1)
+        return float(np.mean(ce_sum / np.maximum(ce_n, 1)))
+
+    batch = training.batch_size
+    steps_per_epoch = max(1, -(-sampler.windows_per_epoch // batch))
+    patience = Patience(lr_drop=args.lr_drop_steps, early_stop=args.stop_steps, unit="steps",
+                        smoothing_steps=args.smoothing_steps)
+    plateau = Plateau(patience, steps_per_epoch)
+    lr = args.correct_lr
+    start = evaluate(members)
+    best = (start, 0, members)
+    ps, steps, epoch = members, 0, 0
+    while steps < args.correct_max_steps:
+        epoch += 1
+        drawn = sampler.sample(rng, steps_per_epoch * batch)
+        targets = np.where(drawn.labels <= GAP_LABEL, -1, drawn.labels)
+        losses = []
+        for s in range(steps_per_epoch):
+            sl = slice(s * batch, (s + 1) * batch)
+            key, k = jax.random.split(key)
+            ps, opt_state, loss = step(ps, opt_state, jnp.asarray(drawn.x[sl]), jnp.asarray(targets[sl]),
+                                       jnp.asarray(drawn.weights[sl]), jnp.asarray(drawn.sleep_wake[sl]), k)
+            losses.append(float(loss))
+        steps += steps_per_epoch
+        eval_loss = evaluate(ps)
+        decision = plateau.update(-eval_loss)
+        if np.isfinite(eval_loss) and eval_loss < best[0]:
+            best = (eval_loss, epoch, ps)
+        log(f"      correct epoch {epoch:3d} step {steps:5d} loss {np.mean(losses):.3e} eval_loss {eval_loss:.4f} "
+            f"best {best[0]:.4f}@{best[1]} lr {lr:.2e}")
+        if decision.stop:
+            break
+        if decision.drop_lr:
+            lr /= LR_DROP_FACTOR
+            opt_state.hyperparams["learning_rate"] = jnp.asarray(lr, dtype=jnp.float32)
+    return best[2], dict(correct_start_loss=start, correct_loss=float(best[0]), correct_best_epoch=best[1],
+                         correct_steps=steps)
+
+
 sampler_offsets: list[np.ndarray] = []
 
 
@@ -289,6 +379,9 @@ def main() -> None:
     (out / "args.json").write_text(json.dumps({k_: str(v) for k_, v in vars(args).items()}, indent=1))
 
     cfg = member_config(args)
+    correcting = args.arm == "boost" and args.correct_every > 0
+    if correcting and (args.chain_input or (out / "members.jsonl").exists()):
+        raise SystemExit("--correct-every needs members without chain input, and a fresh output directory")
     module = BoostMember(cfg)
     x0 = jnp.zeros((1, training.window_epochs, *fit[0].x.shape[1:]), jnp.float32)
     shape_params = module.init({"params": jax.random.PRNGKey(0)}, x0, jnp.zeros((*x0.shape[:2], 4)))["params"]
@@ -307,6 +400,7 @@ def main() -> None:
     m = 0
     summary_path = out / "members.jsonl"
     previous = None
+    chain_members: list = []
     while total_params < args.budget:
         member_seed = args.seed * 100_000 + m
         member_file = out / "members" / f"m{m:03d}.msgpack"
@@ -336,11 +430,39 @@ def main() -> None:
             n_params = info["n_params"]
         fit_seconds = time.time() - started
         t1 = time.time()
-        test_logits = {name: scorer(params, x, test_F[name]) for name, x in test.items()}
+        chain_members.append(params)
+        if correcting and m >= 1 and m % args.correct_every == 0:
+            rc = np.random.default_rng(member_seed + 50_000)
+            chosen = np.sort(rc.choice(len(fit), size=max(1, int(round(args.subsample * len(fit)))), replace=False))
+            sampler = WindowSampler([fit[i] for i in chosen], window, mix, windows_per_recording=1,
+                                    recording_weights=recording_weights([fit_kept[i] for i in chosen],
+                                                                        training.weight_groups))
+            log(f"member {m}: fine-tuning all {len(chain_members)} members together")
+            t2 = time.time()
+            chain_members, cinfo = correct_chain(module, args, training, sampler, eval_batch, chain_members,
+                                                 member_seed + 50_000, log)
+            params = chain_members[-1]
+            info.update(cinfo, correct_seconds=round(time.time() - t2, 1))
+            log(f"member {m}: joint fine-tune eval loss {cinfo['correct_start_loss']:.4f} -> "
+                f"{cinfo['correct_loss']:.4f} in {cinfo['correct_steps']} steps")
+            zero = {name: np.zeros((len(x), 4), np.float32) for name, x in test.items()}
+            new_test = {name: sum(nu * scorer(p, x, zero[name]) for p in chain_members) for name, x in test.items()}
+            # saved logits are the chain's change over the previous length, divided by nu: summing m+1 files
+            # gives the chain as it stood after member m
+            test_logits = {name: (new_test[name] - test_F[name]) / nu for name in test}
+            test_F = new_test
+            fit_F = [sum(nu * scorer(p, r.x, np.zeros((r.epochs, 4), np.float32)) for p in chain_members)
+                     for r in fit]
+            eval_F = [sum(nu * scorer(p, r.x, np.zeros((r.epochs, 4), np.float32)) for p in chain_members)
+                      for r in evaluation]
+            for i, p in enumerate(chain_members):
+                (out / "members" / f"m{i:03d}.msgpack").write_bytes(serialization.to_bytes(p))
+        else:
+            test_logits = {name: scorer(params, x, test_F[name]) for name, x in test.items()}
         np.savez_compressed(out / "test_logits" / f"m{m:03d}.npz",
                             **{name: v.astype(np.float16) for name, v in test_logits.items()})
         previous = params
-        if args.arm == "boost":
+        if args.arm == "boost" and not (correcting and m >= 1 and m % args.correct_every == 0):
             fit_new = [scorer(params, r.x, fit_F[i]) for i, r in enumerate(fit)]
             eval_new = [scorer(params, r.x, eval_F[i]) for i, r in enumerate(evaluation)]
             for i, v in enumerate(fit_new):
