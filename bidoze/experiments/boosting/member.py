@@ -8,6 +8,9 @@ conv bank, bicausal transformer, gated fusion, MLP head, the gap output fixed fr
   is mapped up to ``d_model`` by a per-epoch dense layer.
 - ``chain_input``: the chain's current log-probabilities of the 4 stages are appended to each epoch's input
   features. They are an input only: no gradient flows into the chain.
+- ``conv_only``: no transformer and no fusion; the conv bank feeds the head (a local learner).
+- ``feature_rows``: the member reads only these rows of the input's feature axis (a random subspace); the gap row
+  is still read for the absent-epoch mask.
 """
 from __future__ import annotations
 
@@ -42,6 +45,8 @@ class MemberConfig:
     input_proj: int = 0
     chain_input: bool = False
     dropout: float = 0.2
+    conv_only: bool = False
+    feature_rows: tuple[int, ...] = ()
 
 
 class BoostMember(nn.Module):
@@ -53,7 +58,8 @@ class BoostMember(nn.Module):
         cfg = self.cfg
         present = present_from_gap_row(x)
         mask = present.astype(x.dtype)[..., None]
-        h = _flatten_timestep_features(x) * mask
+        xs = x[:, :, list(cfg.feature_rows), :] if cfg.feature_rows else x
+        h = _flatten_timestep_features(xs) * mask
         if cfg.input_proj:
             h = nn.Dense(cfg.input_proj, kernel_init=GLOROT_UNIFORM, bias_init=ZEROS, name="input_proj")(h) * mask
         if cfg.chain_input:
@@ -63,11 +69,14 @@ class BoostMember(nn.Module):
         h_local = ConvBankModule(conv_width, cfg.conv_kernels, cfg.dropout, name="conv_bank")(h, train=train)
         if conv_width != cfg.d_model:
             h_local = nn.Dense(cfg.d_model, kernel_init=GLOROT_UNIFORM, bias_init=ZEROS, name="conv_up")(h_local)
-        h_global = BidirectionalCausalTransformerModule(
-            cfg.d_model, cfg.heads, cfg.layers, cfg.d_ff, cfg.dropout, 0.0, use_bicausal=True,
-            name="bi_causal_transformer",
-        )(h_local, train=train, present=present)
-        h = GatedFusionModule(cfg.d_model, name="gated_fusion")(h_local, h_global)
+        if cfg.conv_only:
+            h = h_local
+        else:
+            h_global = BidirectionalCausalTransformerModule(
+                cfg.d_model, cfg.heads, cfg.layers, cfg.d_ff, cfg.dropout, 0.0, use_bicausal=True,
+                name="bi_causal_transformer",
+            )(h_local, train=train, present=present)
+            h = GatedFusionModule(cfg.d_model, name="gated_fusion")(h_local, h_global)
         h = _gelu(nn.Dense(cfg.d_model // 2, kernel_init=GLOROT_UNIFORM, bias_init=ZEROS, name="head_hidden")(h))
         h = nn.Dropout(rate=cfg.dropout, name="head_drop")(h, deterministic=not train)
         logits = nn.Dense(4, kernel_init=GLOROT_UNIFORM, bias_init=ZEROS, name="head_logits")(h)

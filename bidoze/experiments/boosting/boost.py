@@ -16,6 +16,7 @@ Usage: boost.py --setup <v0.3.0 setup/config> --cache <cache dir> --out <dir> --
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import time
 from pathlib import Path
@@ -77,6 +78,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--stop-steps", type=int, default=700)
     p.add_argument("--smoothing-steps", type=int, default=350)
     p.add_argument("--max-steps", type=int, default=6000)
+    p.add_argument("--conv-only", action="store_true", help="members have no transformer and no fusion")
+    p.add_argument("--feature-share", type=float, default=1.0,
+                   help="each member reads a random share of the input feature rows (1: all)")
     p.add_argument("--correct-every", type=int, default=0,
                    help="after every k-th member (from the second), fine-tune all members together (0: never)")
     p.add_argument("--correct-lr", type=float, default=3e-4)
@@ -88,7 +92,7 @@ def member_config(args) -> MemberConfig:
     return MemberConfig(
         d_model=args.d_model, layers=args.layers, heads=args.heads, d_ff=args.d_ff or 2 * args.d_model,
         conv_kernels=tuple(args.conv_kernels), conv_width=args.conv_width, input_proj=args.input_proj,
-        chain_input=args.chain_input,
+        chain_input=args.chain_input, conv_only=args.conv_only,
     )
 
 
@@ -404,6 +408,12 @@ def main() -> None:
     while total_params < args.budget:
         member_seed = args.seed * 100_000 + m
         member_file = out / "members" / f"m{m:03d}.msgpack"
+        if args.feature_share < 1.0:
+            n_rows = fit[0].x.shape[1] - 1
+            rows = np.sort(np.random.default_rng(member_seed + 70_000).choice(
+                n_rows, size=max(1, int(round(args.feature_share * n_rows))), replace=False))
+            module = BoostMember(dataclasses.replace(cfg, feature_rows=tuple(int(r) for r in rows)))
+            scorer = Scorer(module, window)
         started = time.time()
         if member_file.exists():
             x0 = jnp.zeros((1, window, *fit[0].x.shape[1:]), jnp.float32)
@@ -425,6 +435,8 @@ def main() -> None:
                 sampler_offsets = [np.zeros_like(fit_F[i]) for i in chosen]
                 eval_offsets = np.zeros((*eval_batch.labels.shape, 5), np.float32)
             log(f"member {m}: {len(chosen)} of {len(fit)} fit recordings")
+            if args.feature_share < 1.0:
+                log(f"member {m}: feature rows {list(module.cfg.feature_rows)}")
             params, info = fit_member(module, cfg, args, training, sampler, eval_batch, eval_offsets, member_seed, m, log,
                                      start_params=previous if args.warm_start else None)
             n_params = info["n_params"]

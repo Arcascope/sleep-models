@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 from scipy.special import softmax
 
+TREE_RUN = Path("/home/eric/Engineering/Work/autopisces/sleep-models/bidoze/results/2026-11-02-tree-features-bidoze")
 V030 = Path("/home/eric/Engineering/Work/autopisces/sleep-models/bidoze/results/2026-11-27-bidoze-v030")
 sys.path.insert(0, str(V030 / "setup"))
 import score as v030  # noqa: E402
@@ -57,6 +58,29 @@ def load_labels(cache: Path, names):
         gap = x[:, -1, 0] >= 1
         out[name] = (x, y, (y >= 0) & ~gap & (raw != -3))
     return out
+
+
+def tree_reference(arm: str, fold: int, data) -> tuple[dict, int]:
+    """Out-of-fold probabilities of the 2026-11-02 BiDoze on tree features (F2 x3, seeds averaged), on the cache's
+    epochs (NaN where it has none), and the parameters of its 3 seed models."""
+    from arcasleep_bidoze.model import BiDozeNetModel
+    import jax
+
+    d = pd.read_parquet(TREE_RUN / "analysis" / f"bidoze_{arm}.parquet")
+    d = d[d.fold == fold]
+    out = {}
+    for name, (x, _, _) in data.items():
+        cohort = "SleepAccel" if name.startswith("BiDozeSleepAccel") else "wearanize"
+        sub = d[(d.cohort == cohort) & (d.subject.astype(str) == name.split("_", 1)[1])]
+        P = np.full((len(x), 5), np.nan)
+        e = sub.epoch.to_numpy()
+        keep = e < len(x)
+        P[e[keep], :4] = sub[["p_wake", "p_light", "p_deep", "p_rem"]].to_numpy()[keep]
+        P[e[keep], 4] = 0.0
+        out[name] = P
+    model = BiDozeNetModel.loadz(next((TREE_RUN / "run" / arm / f"f{fold}_s0").rglob("*.pisces")))
+    n = sum(int(np.prod(a.shape)) for a in jax.tree_util.tree_leaves(model.params))
+    return out, 3 * n
 
 
 def cohort_of(name: str) -> str:
@@ -105,6 +129,9 @@ def main() -> None:
     ap.add_argument("--fold", type=int, required=True)
     ap.add_argument("--chains", type=Path, nargs="+", required=True)
     ap.add_argument("--cohorts", nargs="+", default=["SleepAccel", "Wearanize+"])
+    ap.add_argument("--gap-caches", type=Path, nargs="*", default=[],
+                    help="other caches (e.g. tree features): an epoch is scored only if present in every one")
+    ap.add_argument("--tree-refs", nargs="*", default=[], help="2026-11-02 tree-feature BiDoze arms, e.g. tree_hr-weaver")
     ap.add_argument("--every", type=int, default=1, help="score every k-th chain length (and the last)")
     args = ap.parse_args()
     cache = args.run / "setup/cache"
@@ -112,6 +139,16 @@ def main() -> None:
     names = sorted(n for n in json.loads((args.chains[0] / "recordings.json").read_text())["test"]
                    if cohort_of(n) in args.cohorts)
     data = load_labels(cache, names)
+    for other in args.gap_caches:
+        for name, (x, y, scored) in data.items():
+            ox = load_labels(other, [name])[name][0]
+            present = np.zeros(len(x), bool)
+            present[: len(ox)] = ox[: len(x), -1, 0] < 1
+            data[name] = (x, y, scored & present)
+    refs = {arm: tree_reference(arm, args.fold, data) for arm in args.tree_refs}
+    for arm, (P, _) in refs.items():
+        for name, (x, y, scored) in data.items():
+            data[name] = (x, y, scored & ~np.isnan(P[name][:, 0]))
     rows = []
 
     def record(arm, label, members, params, probs):
@@ -130,6 +167,8 @@ def main() -> None:
         np.savez_compressed(f2_file, **f2)
     record("v030", "F2 x1 (seed 0)", 1, 2_196_792, {n: f2[n][0] for n in names})
     record("v030", "F2 x3", 3, 3 * 2_196_792, {n: f2[n].mean(0) for n in names})
+    for arm, (P, params) in refs.items():
+        record("tree-features", f"F2 x3 {arm} (Nov 2, no AAUWSS)", 3, params, P)
 
     for chain in args.chains:
         a = json.loads((chain / "args.json").read_text())
