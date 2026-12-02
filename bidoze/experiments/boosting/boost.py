@@ -1,0 +1,360 @@
+"""A chain of small BiDozes trained by gradient boosting in logit space, or the same members trained alone.
+
+``boost``: member m is fitted with the windowed balanced loss on F + f_m, where F is the frozen sum
+nu * (f_0 + ... + f_{m-1}) of the earlier members' scoring-time logits, and is then added as nu * f_m.
+``independent``: every member is fitted alone (F = 0); the members are combined by averaging probabilities.
+
+Each member draws its windows from a random share of the fit recordings, starts with a zero output layer and
+early-stops on the eval share's class-averaged cross-entropy of F + nu * f_m. After fitting, a member scores every fit, eval and
+test recording whole: 8 h windows every 120 epochs, logits blended with the Hann taper, as the v0.3.0 scoring does.
+The fit and eval scores are added to F; the test scores are saved per member, so a chain of any length is scored
+from the saved files without retraining.
+
+Usage: boost.py --setup <v0.3.0 setup/config> --cache <cache dir> --out <dir> --fold K --arm boost|independent
+       --d-model D --layers L --heads H [--nu 0.5] [--budget 6591000] [--seed 0] [--subsample 0.7]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from pathlib import Path
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import optax
+from scipy.special import log_softmax
+from flax import serialization
+from flax.core import unfreeze
+
+from arcasleep.data.batching import pad_pooled, recording_input
+from arcasleep.data.bundle import CacheBundle
+from arcasleep.data.cache import discover_cached_subjects
+from arcasleep.data.constants import GAP_LABEL
+from arcasleep.data.weak_labels import label_recording
+from arcasleep.evaluation.staging_metrics import cohen_kappa_from_confusion
+from arcasleep.models import get_family
+from arcasleep.predict import window_starts, window_taper
+from arcasleep.training.balanced import Patience, Plateau, selection_confusion, weighted_balanced_cross_entropy
+from arcasleep.training.config import RunConfig
+from arcasleep.training.folds import build_dataset_index, build_folds
+from arcasleep.training.windows import WindowMix, WindowRecording, WindowSampler
+from arcasleep_bidoze.model.definition import (
+    BiDozeNetConfig,
+    build_module,
+    grouped_logits,
+    sleep_wake_stage_map,
+)
+from arcasleep_bidoze.training import fit_eval_split, recording_weights
+
+STEP = 120
+SCORE_BATCH = 8
+LR_DROP_FACTOR = 10.0 ** 0.5
+
+
+def parse_args() -> argparse.Namespace:
+    p = argparse.ArgumentParser()
+    p.add_argument("--setup", type=Path, required=True, help="directory with inputs/model/cv-fK/training-s0-fK json")
+    p.add_argument("--cache", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--fold", type=int, required=True)
+    p.add_argument("--arm", choices=("boost", "independent"), required=True)
+    p.add_argument("--d-model", type=int, required=True)
+    p.add_argument("--layers", type=int, required=True)
+    p.add_argument("--heads", type=int, required=True)
+    p.add_argument("--nu", type=float, default=0.5)
+    p.add_argument("--budget", type=int, default=6_591_000, help="stop once the members' total parameters reach this")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--split-seed", type=int, default=0)
+    p.add_argument("--subsample", type=float, default=0.7)
+    p.add_argument("--lr", type=float, default=1e-3)
+    p.add_argument("--lr-member", type=float, default=1e-3, help="learning rate of members after the first")
+    p.add_argument("--warm-start", action="store_true",
+                   help="start each member after the first from the previous member's weights, output layer zeroed")
+    p.add_argument("--lr-drop-steps", type=int, default=350)
+    p.add_argument("--stop-steps", type=int, default=700)
+    p.add_argument("--smoothing-steps", type=int, default=350)
+    p.add_argument("--max-steps", type=int, default=6000)
+    return p.parse_args()
+
+
+def member_config(args) -> BiDozeNetConfig:
+    return BiDozeNetConfig.from_dict(dict(
+        num_classes=4, score_gap=True, gap_from_row=True, d_model=args.d_model, d_ff=2 * args.d_model,
+        n_heads=args.heads, n_transformer_layers=args.layers, conv_kernels=[3, 7, 31, 63],
+        dropout=0.2, attn_dropout=0.0,
+    ))
+
+
+def load_recordings(refs, paths, training) -> tuple[list[WindowRecording], list]:
+    """Pooled input and PSG-only targets of each ref, one cache file at a time."""
+    recordings, kept = [], []
+    for ref in refs:
+        bundle = CacheBundle.from_npz(paths[ref])
+        y = bundle.y_for_n_classes(4)[0]
+        targets = label_recording(y, None, [], training.weak_label_weights)
+        x = recording_input(bundle.X[0], y.shape[0], 1).astype(np.float32)
+        if ((targets.labels >= 0) & (targets.weights > 0)).any():
+            recordings.append(WindowRecording(x, targets))
+            kept.append(ref)
+    return recordings, kept
+
+
+class Scorer:
+    """Whole-recording, taper-blended logits of one member, as the v0.3.0 scoring computes them."""
+
+    def __init__(self, module, window: int):
+        self.window = window
+        self.taper = window_taper(window)
+        self.apply = jax.jit(
+            lambda params, xb: module.apply({"params": params}, xb, jnp.ones(xb.shape[:2], jnp.float32), train=False)
+        )
+
+    def __call__(self, params, x: np.ndarray) -> np.ndarray:
+        """``(n, 4)`` blended stage logits; 0 on absent epochs."""
+        n, L = x.shape[0], self.window
+        starts = np.array(sorted(set(window_starts(n, L, STEP))))
+        total = np.zeros((n, 4))
+        weight = np.zeros(n)
+        for i in range(0, len(starts), SCORE_BATCH):
+            ss = starts[i : i + SCORE_BATCH]
+            xb = np.stack([pad_pooled(x[s : s + L], L) for s in ss])
+            if len(ss) < SCORE_BATCH:  # one compiled shape
+                xb = np.concatenate([xb, np.repeat(xb[-1:], SCORE_BATCH - len(ss), axis=0)])
+            lg = np.asarray(self.apply(params, jnp.asarray(xb)))[: len(ss), :, :4]
+            for s, w in zip(ss, lg):
+                v = min(n - s, L)
+                total[s : s + v] += w[:v] * self.taper[:v, None]
+                weight[s : s + v] += self.taper[:v]
+        out = total / weight[:, None]
+        out[x[:, -1, 0] >= 1.0] = 0.0
+        return out.astype(np.float32)
+
+
+def offset_windows(cache: list[np.ndarray], recordings: np.ndarray, starts: np.ndarray, window: int) -> np.ndarray:
+    """``(B, window, 5)`` slices of the per-recording offsets; 0 in the gap column and past a recording's end."""
+    out = np.zeros((len(starts), window, 5), np.float32)
+    for i, (r, s) in enumerate(zip(recordings, starts)):
+        part = cache[int(r)][s : s + window]
+        out[i, : len(part), :4] = part
+    return out
+
+
+def zero_output_layer(params):
+    params = unfreeze(params)
+    params["head_logits"]["kernel"] = jnp.zeros_like(params["head_logits"]["kernel"])
+    params["head_logits"]["bias"] = jnp.zeros_like(params["head_logits"]["bias"])
+    return params
+
+
+def fit_member(module, cfg, args, training, sampler, eval_batch, eval_offsets, member_seed: int, member_index: int,
+               log, start_params=None) -> tuple:
+    """One member: windowed balanced loss on offset + f, early-stopped on the eval loss of offset + nu f."""
+    nu = args.nu if args.arm == "boost" else 1.0
+    rng = np.random.default_rng(member_seed)
+    key = jax.random.PRNGKey(member_seed)
+    key, init_key, drop_key = jax.random.split(key, 3)
+    x0 = jnp.zeros((1, *sampler.input_shape), jnp.float32)
+    params = module.init({"params": init_key, "dropout": drop_key, "augment": drop_key}, x0, None, train=False)["params"]
+    if start_params is not None:
+        params = start_params
+    params = zero_output_layer(params)
+    n_params = sum(int(np.prod(a.shape)) for a in jax.tree_util.tree_leaves(params))
+
+    tx = optax.inject_hyperparams(optax.adamw)(learning_rate=args.lr, b1=0.9, b2=0.999, eps=1e-8, weight_decay=0.0)
+    opt_state = tx.init(params)
+    groups = sleep_wake_stage_map(4)
+    beta = training.balance_beta
+
+    @jax.jit
+    def step(params, opt_state, xb, ob, yb, wb, sb, k):
+        def loss_fn(p):
+            logits = module.apply({"params": p}, xb, jnp.ones(xb.shape[:2], jnp.float32), train=True,
+                                  rngs={"dropout": k, "augment": k}) + ob
+            log_probs = grouped_logits(jax.nn.log_softmax(logits, axis=-1), groups)
+            return weighted_balanced_cross_entropy(logits, yb, wb, sb, log_probs, 5, beta)
+
+        loss, grads = jax.value_and_grad(loss_fn)(params)
+        updates, opt_state = tx.update(grads, opt_state, params)
+        return optax.apply_updates(params, updates), opt_state, loss
+
+    @jax.jit
+    def eval_logits(params, xb):
+        return module.apply({"params": params}, xb, jnp.ones(xb.shape[:2], jnp.float32), train=False)
+
+    def evaluate(params) -> tuple[float, float]:
+        """Eval share's class-averaged cross-entropy and 4-stage kappa of offset + nu f."""
+        cm = np.zeros((4, 5), dtype=np.int64)
+        ce_sum, ce_n = np.zeros(4), np.zeros(4)
+        for i in range(0, eval_batch.x.shape[0], 4):
+            sl = slice(i, i + 4)
+            lg = nu * np.asarray(eval_logits(params, jnp.asarray(eval_batch.x[sl]))) + eval_offsets[sl]
+            y = eval_batch.labels[sl]
+            cm += selection_confusion(y, lg.argmax(-1), 4)
+            scored = (y >= 0) & (y < 4)
+            logp = log_softmax(lg[scored][:, :4].astype(np.float64), axis=-1)
+            ys = y[scored]
+            np.add.at(ce_sum, ys, -logp[np.arange(len(ys)), ys])
+            np.add.at(ce_n, ys, 1)
+        return float(np.mean(ce_sum / np.maximum(ce_n, 1))), cohen_kappa_from_confusion(cm)
+
+    batch = training.batch_size
+    steps_per_epoch = max(1, -(-sampler.windows_per_epoch // batch))
+    patience = Patience(lr_drop=args.lr_drop_steps, early_stop=args.stop_steps, unit="steps",
+                        smoothing_steps=args.smoothing_steps)
+    plateau = Plateau(patience, steps_per_epoch)
+    lr = args.lr if member_index == 0 else args.lr_member
+    opt_state.hyperparams["learning_rate"] = jnp.asarray(lr, dtype=jnp.float32)
+    start_loss, start_kappa = evaluate(params)  # zero output layer: the chain unchanged
+    best = (start_loss, start_kappa, 0, params)
+    steps = 0
+    epoch = 0
+    while steps < args.max_steps:
+        epoch += 1
+        drawn = sampler.sample(rng, steps_per_epoch * batch)
+        offsets = offset_windows(sampler_offsets, drawn.recordings, drawn.starts, sampler.window_epochs)
+        targets = np.where(drawn.labels <= GAP_LABEL, -1, drawn.labels)
+        losses = []
+        for s in range(steps_per_epoch):
+            sl = slice(s * batch, (s + 1) * batch)
+            key, k = jax.random.split(key)
+            params, opt_state, loss = step(params, opt_state, jnp.asarray(drawn.x[sl]), jnp.asarray(offsets[sl]),
+                                           jnp.asarray(targets[sl]), jnp.asarray(drawn.weights[sl]),
+                                           jnp.asarray(drawn.sleep_wake[sl]), k)
+            losses.append(float(loss))
+        steps += steps_per_epoch
+        eval_loss, kappa = evaluate(params)
+        decision = plateau.update(-eval_loss)  # Plateau looks for a rise
+        if np.isfinite(eval_loss) and eval_loss < best[0]:
+            best = (eval_loss, kappa, epoch, params)
+        log(f"      epoch {epoch:3d} step {steps:5d} loss {np.mean(losses):.3e} eval_loss {eval_loss:.4f} "
+            f"smoothed {-decision.smoothed_kappa:.4f} kappa {kappa:.4f} best {best[0]:.4f}@{best[2]} lr {lr:.2e}")
+        if decision.stop:
+            break
+        if decision.drop_lr:
+            lr /= LR_DROP_FACTOR
+            opt_state.hyperparams["learning_rate"] = jnp.asarray(lr, dtype=jnp.float32)
+    return best[3], dict(n_params=n_params, steps=steps, best_epoch=best[2], eval_loss=float(best[0]),
+                         eval_kappa=float(best[1]), start_loss=float(start_loss), start_kappa=float(start_kappa))
+
+
+sampler_offsets: list[np.ndarray] = []
+
+
+def main() -> None:
+    global sampler_offsets
+    args = parse_args()
+    out = args.out
+    (out / "members").mkdir(parents=True, exist_ok=True)
+    (out / "test_logits").mkdir(exist_ok=True)
+    logf = open(out / "train.log", "a")
+
+    def log(msg: str) -> None:
+        print(msg, flush=True)
+        logf.write(msg + "\n")
+        logf.flush()
+
+    k = args.fold
+    config = RunConfig.from_paths(
+        family=get_family("bidoze"), inputs=args.setup / "inputs.json", model=args.setup / "model.json",
+        cv=args.setup / f"cv-f{k}.json", training=args.setup / f"training-s0-f{k}.json",
+        metrics=args.setup / "metrics.json",
+    )
+    training = config.training
+    cache_dir = args.cache
+    cached = discover_cached_subjects(config.cv.all_sets, cache_dir)
+    paths = {s.ref: s.path for subjects in cached.values() for s in subjects}
+    folds, _ = build_folds(config.cv, build_dataset_index(cached), split_seed=args.split_seed)
+    (fold,) = folds
+    fit_refs, eval_refs = fit_eval_split(config, fold, args.split_seed)
+    t0 = time.time()
+    fit, fit_kept = load_recordings(fit_refs, paths, training)
+    evaluation, eval_kept = load_recordings(eval_refs, paths, training)
+    test = {}
+    for ref in sorted(fold.test_subjects):
+        bundle = CacheBundle.from_npz(paths[ref])
+        test[f"{ref.dataset_name}_{ref.subject_id}"] = recording_input(
+            bundle.X[0], bundle.y.shape[1], 1).astype(np.float32)
+    log(f"fold {k} arm {args.arm} d_model {args.d_model} layers {args.layers} heads {args.heads} nu {args.nu} "
+        f"subsample {args.subsample} seed {args.seed}: {len(fit)} fit, {len(evaluation)} eval, {len(test)} test "
+        f"recordings, loaded in {time.time() - t0:.0f}s")
+    (out / "recordings.json").write_text(json.dumps({
+        "fit": [f"{r.dataset_name}_{r.subject_id}" for r in fit_kept],
+        "eval": [f"{r.dataset_name}_{r.subject_id}" for r in eval_kept],
+        "test": sorted(test),
+    }, indent=1))
+    (out / "args.json").write_text(json.dumps({k_: str(v) for k_, v in vars(args).items()}, indent=1))
+
+    cfg = member_config(args)
+    module = build_module(cfg)
+    window = training.window_epochs
+    scorer = Scorer(module, window)
+    mix = training.window_sampling_mix
+    weights_all = recording_weights(fit_kept, training.weight_groups)
+    eval_batch = WindowSampler(evaluation, window).centered()
+
+    fit_F = [np.zeros((r.epochs, 4), np.float32) for r in fit]
+    eval_F = [np.zeros((r.epochs, 4), np.float32) for r in evaluation]
+    nu = args.nu
+    total_params = 0
+    m = 0
+    summary_path = out / "members.jsonl"
+    previous = None
+    while total_params < args.budget:
+        member_seed = args.seed * 100_000 + m
+        member_file = out / "members" / f"m{m:03d}.msgpack"
+        started = time.time()
+        if member_file.exists():
+            x0 = jnp.zeros((1, window, *fit[0].x.shape[1:]), jnp.float32)
+            template = module.init({"params": jax.random.PRNGKey(0)}, x0, None, train=False)["params"]
+            params = serialization.from_bytes(template, member_file.read_bytes())
+            n_params = sum(int(np.prod(a.shape)) for a in jax.tree_util.tree_leaves(params))
+            info = None
+            log(f"member {m}: loaded {member_file.name}")
+        else:
+            rs = np.random.default_rng(member_seed)
+            chosen = np.sort(rs.choice(len(fit), size=max(1, int(round(args.subsample * len(fit)))), replace=False))
+            sub_weights = recording_weights([fit_kept[i] for i in chosen], training.weight_groups)
+            sampler = WindowSampler([fit[i] for i in chosen], window, mix, windows_per_recording=1,
+                                    recording_weights=sub_weights)
+            if args.arm == "boost":
+                sampler_offsets = [fit_F[i] for i in chosen]
+                eval_offsets = offset_windows(eval_F, eval_batch.recordings, eval_batch.starts, window)
+            else:
+                sampler_offsets = [np.zeros_like(fit_F[i]) for i in chosen]
+                eval_offsets = np.zeros((*eval_batch.labels.shape, 5), np.float32)
+            log(f"member {m}: {len(chosen)} of {len(fit)} fit recordings")
+            params, info = fit_member(module, cfg, args, training, sampler, eval_batch, eval_offsets, member_seed, m, log,
+                                     start_params=previous if args.warm_start else None)
+            n_params = info["n_params"]
+        fit_seconds = time.time() - started
+        t1 = time.time()
+        test_logits = {name: scorer(params, x).astype(np.float16) for name, x in test.items()}
+        np.savez_compressed(out / "test_logits" / f"m{m:03d}.npz", **test_logits)
+        previous = params
+        if args.arm == "boost":
+            for i, r in enumerate(fit):
+                fit_F[i] += nu * scorer(params, r.x)
+            for i, r in enumerate(evaluation):
+                eval_F[i] += nu * scorer(params, r.x)
+        score_seconds = time.time() - t1
+        if info is not None:
+            member_file.write_bytes(serialization.to_bytes(params))
+            total_params += n_params
+            info.update(member=m, total_params=total_params, fit_seconds=round(fit_seconds, 1),
+                        score_seconds=round(score_seconds, 1))
+            with open(summary_path, "a") as f:
+                f.write(json.dumps(info) + "\n")
+            log(f"member {m}: eval loss {info['start_loss']:.4f} -> {info['eval_loss']:.4f}, kappa "
+                f"{info['start_kappa']:.4f} -> {info['eval_kappa']:.4f} at epoch {info['best_epoch']} of {info['steps']} "
+                f"steps; {n_params} params, total {total_params}; fit {fit_seconds:.0f}s score {score_seconds:.0f}s")
+        else:
+            total_params += n_params
+        m += 1
+    (out / "DONE").write_text(f"{m} members, {total_params} parameters\n")
+    log(f"DONE {m} members, {total_params} parameters")
+
+
+if __name__ == "__main__":
+    main()
