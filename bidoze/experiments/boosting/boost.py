@@ -85,7 +85,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--unet-kernel-f", type=int, default=3)
     p.add_argument("--unet-head", type=int, default=32)
     p.add_argument("--contexts", type=int, nargs="+", default=[0],
-                   help="member m sees at most contexts[m % len] epochs at once (0: the whole window)")
+                   help="member m sees at most contexts[m %% len] epochs at once (0: the whole window)")
     p.add_argument("--base", type=Path, default=None,
                    help="a BiDoze .pisces model whose log-probabilities start the chain (F_0)")
     p.add_argument("--member-data", choices=("fit", "eval"), default="fit",
