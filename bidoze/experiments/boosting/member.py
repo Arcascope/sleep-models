@@ -11,6 +11,9 @@ conv bank, bicausal transformer, gated fusion, MLP head, the gap output fixed fr
 - ``conv_only``: no transformer and no fusion; the conv bank feeds the head (a local learner).
 - ``feature_rows``: the member reads only these rows of the input's feature axis (a random subspace); the gap row
   is still read for the absent-epoch mask.
+- ``kind="unet"``: a temporal U-Net (``arcasleep_unet``'s layout: conv blocks over time x frequency, halving both
+  per encoder block, transposed-conv decoder with skips) on the pooled per-epoch spectrogram rather than frames.
+  ``2**unet_blocks`` must divide the window. LayerNorm replaces BatchNorm (batches are 2 windows).
 """
 from __future__ import annotations
 
@@ -47,6 +50,12 @@ class MemberConfig:
     dropout: float = 0.2
     conv_only: bool = False
     feature_rows: tuple[int, ...] = ()
+    kind: str = "bidoze"
+    unet_c: int = 8
+    unet_blocks: int = 6
+    unet_kernel_t: int = 16
+    unet_kernel_f: int = 3
+    unet_head: int = 32
 
 
 class BoostMember(nn.Module):
@@ -58,6 +67,8 @@ class BoostMember(nn.Module):
         cfg = self.cfg
         present = present_from_gap_row(x)
         mask = present.astype(x.dtype)[..., None]
+        if cfg.kind == "unet":
+            return with_fixed_gap(self._unet(x[:, :, :-1, :] * mask[..., None], train), present)
         xs = x[:, :, list(cfg.feature_rows), :] if cfg.feature_rows else x
         h = _flatten_timestep_features(xs) * mask
         if cfg.input_proj:
@@ -81,6 +92,40 @@ class BoostMember(nn.Module):
         h = nn.Dropout(rate=cfg.dropout, name="head_drop")(h, deterministic=not train)
         logits = nn.Dense(4, kernel_init=GLOROT_UNIFORM, bias_init=ZEROS, name="head_logits")(h)
         return with_fixed_gap(logits, present)
+
+
+    def _unet(self, x: jnp.ndarray, train: bool) -> jnp.ndarray:
+        """``(B, T, 4)`` stage logits of ``x`` ``(B, T, F, C)`` (no gap row)."""
+        cfg = self.cfg
+        _, t_len, f_len, _ = x.shape
+        f_pad = 1 << max(f_len - 1, 0).bit_length()
+        h = jnp.pad(x, ((0, 0), (0, 0), (0, f_pad - f_len), (0, 0)))
+        strides, f_dim = [], f_pad
+        for _ in range(cfg.unet_blocks):
+            strides.append(2 if f_dim > 1 else 1)
+            f_dim = -(-f_dim // strides[-1])
+        filters = lambda m: int(round(2.0 ** (m / 3.0) * cfg.unet_c))  # noqa: E731
+        kernel = (cfg.unet_kernel_t, cfg.unet_kernel_f)
+
+        def block(h, features, name):
+            h = _gelu(nn.Conv(features, kernel, padding="SAME", name=f"{name}_conv")(h))
+            return nn.LayerNorm(name=f"{name}_ln")(h)
+
+        skips = []
+        for m in range(1, cfg.unet_blocks + 1):
+            h = block(h, filters(m - 1), f"enc{m}")
+            skips.append(h)
+            fs = strides[m - 1]
+            h = nn.Conv(filters(m), (2, fs), strides=(2, fs), padding="SAME", name=f"enc{m}_down")(h)
+        h = block(h, filters(cfg.unet_blocks), "bottleneck")
+        for m in range(cfg.unet_blocks, 0, -1):
+            fs = strides[m - 1]
+            h = nn.ConvTranspose(filters(m - 1), (2, fs), strides=(2, fs), padding="SAME", name=f"dec{m}_up")(h)
+            h = block(jnp.concatenate([h, skips[m - 1]], axis=-1), filters(m - 1), f"dec{m}")
+        h = h[:, :, :f_len, :].reshape(h.shape[0], t_len, -1)
+        h = _gelu(nn.Dense(cfg.unet_head, kernel_init=GLOROT_UNIFORM, bias_init=ZEROS, name="head_hidden")(h))
+        h = nn.Dropout(rate=cfg.dropout, name="head_drop")(h, deterministic=not train)
+        return nn.Dense(4, kernel_init=GLOROT_UNIFORM, bias_init=ZEROS, name="head_logits")(h)
 
 
 def parameter_breakdown(params) -> dict[str, int]:

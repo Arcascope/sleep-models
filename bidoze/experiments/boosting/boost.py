@@ -78,6 +78,12 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--stop-steps", type=int, default=700)
     p.add_argument("--smoothing-steps", type=int, default=350)
     p.add_argument("--max-steps", type=int, default=6000)
+    p.add_argument("--kind", choices=("bidoze", "unet"), default="bidoze")
+    p.add_argument("--unet-c", type=int, default=8, help="U-Net base filters (C_U)")
+    p.add_argument("--unet-blocks", type=int, default=6, help="U-Net encoder blocks; 2**blocks must divide the window")
+    p.add_argument("--unet-kernel-t", type=int, default=16)
+    p.add_argument("--unet-kernel-f", type=int, default=3)
+    p.add_argument("--unet-head", type=int, default=32)
     p.add_argument("--conv-only", action="store_true", help="members have no transformer and no fusion")
     p.add_argument("--feature-share", type=float, default=1.0,
                    help="each member reads a random share of the input feature rows (1: all)")
@@ -92,7 +98,9 @@ def member_config(args) -> MemberConfig:
     return MemberConfig(
         d_model=args.d_model, layers=args.layers, heads=args.heads, d_ff=args.d_ff or 2 * args.d_model,
         conv_kernels=tuple(args.conv_kernels), conv_width=args.conv_width, input_proj=args.input_proj,
-        chain_input=args.chain_input, conv_only=args.conv_only,
+        chain_input=args.chain_input, conv_only=args.conv_only, kind=args.kind, unet_c=args.unet_c,
+        unet_blocks=args.unet_blocks, unet_kernel_t=args.unet_kernel_t, unet_kernel_f=args.unet_kernel_f,
+        unet_head=args.unet_head,
     )
 
 
