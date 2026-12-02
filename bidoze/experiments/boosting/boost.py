@@ -84,6 +84,13 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--unet-kernel-t", type=int, default=16)
     p.add_argument("--unet-kernel-f", type=int, default=3)
     p.add_argument("--unet-head", type=int, default=32)
+    p.add_argument("--contexts", type=int, nargs="+", default=[0],
+                   help="member m sees at most contexts[m % len] epochs at once (0: the whole window)")
+    p.add_argument("--base", type=Path, default=None,
+                   help="a BiDoze .pisces model whose log-probabilities start the chain (F_0)")
+    p.add_argument("--member-data", choices=("fit", "eval"), default="fit",
+                   help="eval: members train on --eval-train-share of the eval share and stop on the rest")
+    p.add_argument("--eval-train-share", type=float, default=0.6)
     p.add_argument("--conv-only", action="store_true", help="members have no transformer and no fusion")
     p.add_argument("--feature-share", type=float, default=1.0,
                    help="each member reads a random share of the input feature rows (1: all)")
@@ -145,6 +152,40 @@ class Scorer:
                 total[s : s + v] += w[:v] * self.taper[:v, None]
                 weight[s : s + v] += self.taper[:v]
         out = total / weight[:, None]
+        out[x[:, -1, 0] >= 1.0] = 0.0
+        return out.astype(np.float32)
+
+
+class BaseScorer:
+    """Log of a BiDoze model's taper-weighted probability average over 8 h windows every 120 epochs (the v0.3.0
+    scoring); 0 on absent epochs."""
+
+    def __init__(self, path: Path, window: int):
+        from arcasleep_bidoze.model import BiDozeNetModel
+        from scipy.special import softmax
+
+        self.softmax = softmax
+        self.model = BiDozeNetModel.loadz(path)
+        module = self.model.module
+        self.apply = jax.jit(lambda p, xb: module.apply({"params": p}, xb, jnp.ones(xb.shape[:2], jnp.float32),
+                                                       train=False))
+        self.window = window
+        self.taper = window_taper(window)
+
+    def __call__(self, x: np.ndarray) -> np.ndarray:
+        n, L = x.shape[0], self.window
+        starts = np.array(sorted(set(window_starts(n, L, STEP))))
+        total = np.zeros((n, 5))
+        weight = np.zeros(n)
+        for i in range(0, len(starts), 2):
+            ss = starts[i : i + 2]
+            xb = np.stack([pad_pooled(x[s : s + L], L) for s in ss])
+            lg = np.asarray(self.apply(self.model.params, jnp.asarray(xb)))
+            for s, w in zip(ss, lg):
+                v = min(n - s, L)
+                total[s : s + v] += self.softmax(w[:v].astype(np.float64), axis=1) * self.taper[:v, None]
+                weight[s : s + v] += self.taper[:v]
+        out = np.log(np.maximum(total[:, :4] / weight[:, None], 1e-8))
         out[x[:, -1, 0] >= 1.0] = 0.0
         return out.astype(np.float32)
 
@@ -375,6 +416,12 @@ def main() -> None:
     t0 = time.time()
     fit, fit_kept = load_recordings(fit_refs, paths, training)
     evaluation, eval_kept = load_recordings(eval_refs, paths, training)
+    if args.member_data == "eval":
+        order = np.random.default_rng(args.split_seed + 1).permutation(len(evaluation))
+        n_tr = int(round(args.eval_train_share * len(evaluation)))
+        tr, ev = np.sort(order[:n_tr]), np.sort(order[n_tr:])
+        fit, fit_kept = [evaluation[i] for i in tr], [eval_kept[i] for i in tr]
+        evaluation, eval_kept = [evaluation[i] for i in ev], [eval_kept[i] for i in ev]
     test = {}
     for ref in sorted(fold.test_subjects):
         bundle = CacheBundle.from_npz(paths[ref])
@@ -407,6 +454,14 @@ def main() -> None:
     fit_F = [np.zeros((r.epochs, 4), np.float32) for r in fit]
     eval_F = [np.zeros((r.epochs, 4), np.float32) for r in evaluation]
     test_F = {name: np.zeros((len(x), 4), np.float32) for name, x in test.items()}
+    if args.base is not None:
+        t1 = time.time()
+        base = BaseScorer(args.base, window)
+        fit_F = [base(r.x) for r in fit]
+        eval_F = [base(r.x) for r in evaluation]
+        test_F = {name: base(x) for name, x in test.items()}
+        np.savez_compressed(out / "test_logits" / "base.npz", **test_F)
+        log(f"base {args.base.name}: scored in {time.time() - t1:.0f}s")
     nu = args.nu
     total_params = 0
     m = 0
@@ -416,6 +471,10 @@ def main() -> None:
     while total_params < args.budget:
         member_seed = args.seed * 100_000 + m
         member_file = out / "members" / f"m{m:03d}.msgpack"
+        if len(args.contexts) > 1 or args.contexts[0]:
+            module = BoostMember(dataclasses.replace(cfg, context=args.contexts[m % len(args.contexts)]))
+            scorer = Scorer(module, window)
+            log(f"member {m}: context {module.cfg.context or window} epochs")
         if args.feature_share < 1.0:
             n_rows = fit[0].x.shape[1] - 1
             rows = np.sort(np.random.default_rng(member_seed + 70_000).choice(

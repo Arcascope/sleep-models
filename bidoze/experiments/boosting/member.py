@@ -14,6 +14,8 @@ conv bank, bicausal transformer, gated fusion, MLP head, the gap output fixed fr
 - ``kind="unet"``: a temporal U-Net (``arcasleep_unet``'s layout: conv blocks over time x frequency, halving both
   per encoder block, transposed-conv decoder with skips) on the pooled per-epoch spectrogram rather than frames.
   ``2**unet_blocks`` must divide the window. LayerNorm replaces BatchNorm (batches are 2 windows).
+- ``context`` > 0: the member sees at most this many epochs at once: a window is cut into consecutive blocks of
+  ``context`` epochs (when it divides the window) and each block is processed alone.
 """
 from __future__ import annotations
 
@@ -56,6 +58,7 @@ class MemberConfig:
     unet_kernel_t: int = 16
     unet_kernel_f: int = 3
     unet_head: int = 32
+    context: int = 0
 
 
 class BoostMember(nn.Module):
@@ -64,6 +67,13 @@ class BoostMember(nn.Module):
     @nn.compact
     def __call__(self, x: jnp.ndarray, chain: jnp.ndarray, train: bool = False) -> jnp.ndarray:
         """``(B, T, 5)`` logits of ``x`` ``(B, T, F + 1, C)``; ``chain`` ``(B, T, 4)`` is the chain's stage logits."""
+        c, (b, t) = self.cfg.context, x.shape[:2]
+        if c and t > c and t % c == 0:
+            out = self._body(x.reshape(b * (t // c), c, *x.shape[2:]), chain.reshape(b * (t // c), c, -1), train)
+            return out.reshape(b, t, -1)
+        return self._body(x, chain, train)
+
+    def _body(self, x: jnp.ndarray, chain: jnp.ndarray, train: bool) -> jnp.ndarray:
         cfg = self.cfg
         present = present_from_gap_row(x)
         mask = present.astype(x.dtype)[..., None]

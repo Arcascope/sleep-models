@@ -111,6 +111,11 @@ def f2_probabilities(fold: int, data, seeds=(0, 1, 2)) -> dict:
 def chain_probabilities(chain: Path, names, n_members: int, arm: str, nu: float, fixed: dict) -> dict:
     """``(members, probabilities)`` after each chain length 1..n_members."""
     acc = {name: np.zeros((len(fixed[name][0]), 4)) for name in names}
+    if (chain / "test_logits" / "base.npz").exists():
+        with np.load(chain / "test_logits" / "base.npz") as z:
+            acc = {name: z[name].astype(np.float64) for name in names}
+        yield 0, {name: np.concatenate([softmax(acc[name], axis=1), np.zeros((len(acc[name]), 1))], axis=1)
+                  for name in names}
     for m in range(n_members):
         with np.load(chain / "test_logits" / f"m{m:03d}.npz") as z:
             for name in names:
@@ -178,7 +183,7 @@ def main() -> None:
         label = chain.name
         for m, probs in chain_probabilities(chain, names, n, a["arm"], float(a["nu"]), data):
             if m % args.every == 0 or m == n:
-                record(a["arm"], label, m, int(total[m - 1]), probs)
+                record(a["arm"], label, m, int(total[m - 1]) if m else 0, probs)
     per = pd.DataFrame(rows)
     out = args.run / "tables"
     per.to_csv(out / f"curve_per_night_f{args.fold}.csv", index=False)
