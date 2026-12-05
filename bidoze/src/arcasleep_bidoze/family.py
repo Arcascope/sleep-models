@@ -85,7 +85,10 @@ class BiDozeFamily(ModelFamily):
         """One model, or the ``members`` models of an ensemble bundle as one batched call."""
         from arcasleep_bidoze.adult import StackedModel
         from arcasleep_bidoze.model import BiDozeNetConfig, BiDozeNetModel
+        from arcasleep_bidoze.model.boosted import BOOSTED_KEY, BoostedModel
 
+        if BOOSTED_KEY in config:
+            return BoostedModel.from_release(config, weights)
         data = {k: v for k, v in config.items() if k != MODEL_TYPE_KEY}
         members = config.get("members")
         if members is None:
@@ -112,6 +115,8 @@ class BiDozeFamily(ModelFamily):
     def describe_architecture(
         self, config: Mapping[str, Any], parameter_count: int | None
     ) -> list[str]:
+        if config.get("boosted"):
+            return self._describe_boosted(config, parameter_count)
         if config.get("strands"):
             return self._describe_strands(config, parameter_count)
         d_model = config.get("d_model", 256)
@@ -125,6 +130,18 @@ class BiDozeFamily(ModelFamily):
             f"patterns; a {direction} transformer (`{n_layers}` layers per direction, "
             f"width `{d_model}`, `{n_heads}` heads) carries context across the whole "
             f"recording; a learned gate fuses the two before a per-epoch readout{size}.",
+        ]
+
+    @staticmethod
+    def _describe_boosted(config: Mapping[str, Any], parameter_count: int | None) -> list[str]:
+        boosted = config["boosted"]
+        member = boosted.get("member", {})
+        size = f" ({parameter_count / 1e6:.2f} M parameters)" if parameter_count else ""
+        return [
+            f"`{boosted['chains']}` chains of `{boosted['members']}` small BiDoze networks (width "
+            f"`{member.get('d_model', 32)}`, `{member.get('layers', 2)}` transformer layers per direction), fitted "
+            f"in turn by gradient boosting. A chain's stage scores are `{boosted['nu']}` × the sum of its "
+            f"networks' scores; the probabilities are the mean over the chains{size}.",
         ]
 
     @staticmethod
