@@ -10,7 +10,7 @@ test recording whole: 8 h windows every 120 epochs, logits blended with the Hann
 The fit and eval scores are added to F; the test scores are saved per member, so a chain of any length is scored
 from the saved files without retraining.
 
-Usage: boost.py --setup <v0.3.0 setup/config> --cache <cache dir> --out <dir> --fold K --arm boost|independent
+Usage: boost.py --setup <v0.3.0 setup/config> --cache <cache dir> --out <dir> --fold K|final --arm boost|independent
        --d-model D --layers L --heads H [--nu 0.5] [--budget 6591000] [--seed 0] [--subsample 0.7]
 """
 from __future__ import annotations
@@ -55,7 +55,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--setup", type=Path, required=True, help="directory with inputs/model/cv-fK/training-s0-fK json")
     p.add_argument("--cache", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--fold", type=int, required=True)
+    p.add_argument("--fold", required=True,
+                   help="0-4: a CV fold (cv-fK.json, training-s0-fK.json); final: all training sets (cv-final.json, "
+                        "training-final-s0.json)")
     p.add_argument("--arm", choices=("boost", "independent"), required=True)
     p.add_argument("--d-model", type=int, required=True)
     p.add_argument("--layers", type=int, required=True)
@@ -403,7 +405,8 @@ def main() -> None:
     k = args.fold
     config = RunConfig.from_paths(
         family=get_family("bidoze"), inputs=args.setup / "inputs.json", model=args.setup / "model.json",
-        cv=args.setup / f"cv-f{k}.json", training=args.setup / f"training-s0-f{k}.json",
+        cv=args.setup / (f"cv-{k}.json" if k == "final" else f"cv-f{k}.json"),
+        training=args.setup / (f"training-{k}-s0.json" if k == "final" else f"training-s0-f{k}.json"),
         metrics=args.setup / "metrics.json",
     )
     training = config.training
