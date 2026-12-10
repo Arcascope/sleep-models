@@ -288,6 +288,18 @@ def test_pr53_review_regressions(tmp_path: Path):
     assert np.all(out[:, [1, 2]] == 0.0)
     assert np.all(out[:, 3] == 2.5)
     assert np.all(out[:, [4, 5]] == -1.5)
+    # Also exercise sparse-HR branch with multi-column zero_indices
+    out_sp = apply_sparse_hr_augmentation(
+        x,
+        [1, 2],
+        np.random.default_rng(1),
+        AugmentConfig(full_hr_drop_prob=0.0, sparse_hr_prob=1.0, sparse_hr_stride_min=4, sparse_hr_stride_max=5),
+        missing_indices=miss_idx,
+        zero_indices=zero_idx,
+        scaled_missing_vals=np.array([2.5], dtype=np.float32),
+        scaled_zero_vals=np.array([-1.5, -1.5], dtype=np.float32),
+    )
+    assert out_sp.shape == x.shape
 
     # #10: Recording starts split on (cohort, subject)
     df_two = pd.DataFrame(

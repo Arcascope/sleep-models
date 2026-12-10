@@ -103,9 +103,9 @@ def apply_sparse_hr_augmentation(
         sampled[valid] = out[last_idx[valid]][:, cols]
         out[:, cols] = sampled
         if missing_indices and scaled_missing_vals is not None:
-            out[~keep, missing_indices] = scaled_missing_vals
+            out[np.ix_(~keep, missing_indices)] = scaled_missing_vals
         if zero_indices and scaled_zero_vals is not None:
-            out[~keep, zero_indices] = scaled_zero_vals
+            out[np.ix_(~keep, zero_indices)] = scaled_zero_vals
     return out
 
 
