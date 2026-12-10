@@ -644,13 +644,20 @@ def _quickstart(
 
     The prose lives in ``templates/quickstart.md`` so it can be edited as
     Markdown; ``$family``, ``$repo_id``, ``$local_dir``, ``$columns`` and
-    ``$n_stages`` are filled from the bundle, and ``$keep_rule`` and ``$keep_track``
+    ``$n_stages`` are filled from the bundle, and ``$spt_rule``, ``$keep_rule`` and ``$keep_track``
     from whether the bundle holds a sleep/wake tree (``sleep_tree``).
     """
     if sleep_tree:
+        spt_rule = (
+            "The bundled sleep/wake tree finds the main sleep period (`is_spt`): its\n"
+            "  sleep call, smoothed with a 5-minute rolling median; blocks of this longer\n"
+            "  than 30 minutes, joined across wake shorter than 60 minutes; the longest\n"
+            "  block in each 24 hours."
+        )
         keep_rule = "unless the bundled sleep/wake tree also calls sleep (`is_tree_sleep`)"
         keep_track = "tree sleep"
     else:
+        spt_rule = "GGIR estimates the main sleep period (`is_spt`)."
         keep_rule = "unless the wrist was still for at least 5 minutes (`is_sib`)"
         keep_track = "SIB"
     text = Template(_template_path("quickstart").read_text()).safe_substitute(
@@ -659,6 +666,7 @@ def _quickstart(
         local_dir=local_dir,
         columns=", ".join(stage_names),
         n_stages=len(stage_names),
+        spt_rule=spt_rule,
         keep_rule=keep_rule,
         keep_track=keep_track,
     )

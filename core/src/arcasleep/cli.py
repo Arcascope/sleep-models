@@ -985,9 +985,10 @@ def _add_family_commands(commands, family: str) -> None:
         action=argparse.BooleanOptionalAction,
         default=True,
         help="demote quiet wakefulness outside the main sleep window to wake "
-             "and flag sleep outside it as naps, GGIR-style; outside the window "
-             "model sleep is kept where the bundle's sleep/wake tree calls sleep "
-             "(GGIR's SIB test for a bundle without one); sleep inside the "
+             "and flag sleep outside it as naps, GGIR-style; the bundle's "
+             "sleep/wake tree finds the main sleep window and, outside it, model "
+             "sleep is kept where the tree calls sleep (GGIR's HDCZA and SIB "
+             "tests for a bundle without one); sleep inside the "
              "window is never flipped, and a recording <= 9 h is all main sleep "
              "window (default: on; use --no-ggir-sleep-filter for the raw "
              "model stage)",
