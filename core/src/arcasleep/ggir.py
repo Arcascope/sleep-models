@@ -36,6 +36,13 @@ and as a filter on model sleep:
   movement only when the epochs on both sides of it do, so it bridges a still
   period without starting or extending one.
 
+A sleep/wake call per 30 s epoch (``sleep_epochs``, for example a sleep/wake
+tree's) can take HDCZA's place in the SPT estimate: each 5 s bin takes its
+epoch's call, the bins get HDCZA's 5-minute rolling median (so a bin is still
+when most of the 5 minutes around it is called sleep), and the steps after it (blocks of 30 minutes or
+less dropped, gaps under 60 minutes filled, the longest block in each 24 hours,
+dropouts bridged only between still bins) are unchanged.
+
 SPT is only estimated for a sub-recording spanning at least ``min_span_hours``
 (9) hours. A shorter one is assumed to be a sleep bout the researcher chose to
 submit, so all of it is marked as SPT (nothing in it is flagged as a nap).
@@ -205,6 +212,18 @@ def hdcza_nomov(anglez_5s: np.ndarray) -> np.ndarray:
     return nomov
 
 
+def sleep_nomov(sleep_5s: np.ndarray) -> np.ndarray:
+    """A sleep call on the 5 s grid as a no-movement mask: its 5-minute rolling median.
+
+    The same window as :func:`hdcza_nomov`, so a bin is still when most of the
+    5 minutes centred on it is called sleep.
+    """
+    if sleep_5s.size == 0:
+        return np.zeros(0, dtype=bool)
+    window = int(round(HDCZA_ROLL_WINDOW_MIN * 60.0 / GGIR_EPOCH_SECONDS))
+    return rolling_median(np.asarray(sleep_5s, dtype=np.float64), window) >= 0.5
+
+
 def _run_lengths(mask: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Run-length encode a boolean mask: ``(values, lengths, starts)``."""
     if mask.size == 0:
@@ -275,19 +294,20 @@ def _bridge_dropouts(values: np.ndarray, present: np.ndarray) -> np.ndarray:
     return out
 
 
-def _spt_windows(anglez_5s: np.ndarray, bin_start_s: np.ndarray) -> list[tuple[float, float]]:
-    """HDCZA main-sleep windows, one per 24 h, as ``[t0, t1)`` seconds.
+def _spt_windows(nomov_5s: np.ndarray, bin_start_s: np.ndarray) -> list[tuple[float, float]]:
+    """Main-sleep windows, one per 24 h, as ``[t0, t1)`` seconds.
 
-    No movement is judged on the bins that hold data, then laid on an evenly
-    spaced grid so a dropout counts for its real duration; see
-    :func:`_bridge_dropouts`.
+    ``nomov_5s`` is the no-movement judgement on the bins that hold data
+    (:func:`hdcza_nomov`, or a per-epoch sleep call carried to the bins); it is
+    laid on an evenly spaced grid so a dropout counts for its real duration;
+    see :func:`_bridge_dropouts`.
     """
     position = np.rint((bin_start_s - bin_start_s[0]) / GGIR_EPOCH_SECONDS).astype(np.int64)
     size = int(position[-1]) + 1
     present = np.zeros(size, dtype=bool)
     present[position] = True
     nomov = np.zeros(size, dtype=bool)
-    nomov[position] = hdcza_nomov(anglez_5s)
+    nomov[position] = nomov_5s
     consolidated = _consolidate_nomov(_bridge_dropouts(nomov, present))
 
     grid_start_s = bin_start_s[0] + GGIR_EPOCH_SECONDS * np.arange(size)
@@ -350,13 +370,14 @@ def evaluate(
     accel: np.ndarray,
     epoch_start_s: np.ndarray,
     n_epochs: int,
+    sleep_epochs: np.ndarray | None = None,
 ) -> GGIRResult:
     """GGIR SIB and SPT judgements aligned to ``n_epochs`` 30 s epochs.
 
     ``accel`` is ``(N, 4)`` as for :func:`anglez_bins`; see :func:`evaluate_bins`.
     """
     bin_start_s, anglez_5s = anglez_bins(accel)
-    return evaluate_bins(bin_start_s, anglez_5s, epoch_start_s, n_epochs)
+    return evaluate_bins(bin_start_s, anglez_5s, epoch_start_s, n_epochs, sleep_epochs)
 
 
 def evaluate_epoch_grid(epoch_grid: np.ndarray) -> GGIRResult:
@@ -374,11 +395,15 @@ def evaluate_bins(
     anglez_5s: np.ndarray,
     epoch_start_s: np.ndarray,
     n_epochs: int,
+    sleep_epochs: np.ndarray | None = None,
 ) -> GGIRResult:
     """GGIR SIB and SPT judgements from the 5 s series, on ``n_epochs`` 30 s epochs.
 
     Each sub-recording is judged on its own stretch of the series, located by
-    time, so a lapse never joins two sub-recordings.
+    time, so a lapse never joins two sub-recordings. With ``sleep_epochs`` (one
+    boolean per epoch, True for sleep) the SPT estimate uses that call's
+    5-minute rolling median in place of HDCZA's no-movement test; SIB is
+    unchanged.
     """
     if bin_start_s.size == 0:
         return GGIRResult(
@@ -400,12 +425,34 @@ def evaluate_bins(
             is_spt |= (epoch_start_s + EPOCH_SECONDS > first_s) & (epoch_start_s < last_s)
             continue
         spt_ran = True
-        for t0, t1 in _spt_windows(anglez_5s[lo:hi], bin_start_s[lo:hi]):
+        if sleep_epochs is None:
+            nomov_5s = hdcza_nomov(anglez_5s[lo:hi])
+        else:
+            nomov_5s = sleep_nomov(_epochs_to_bins(sleep_epochs, bin_start_s[lo:hi], epoch_start_s))
+        for t0, t1 in _spt_windows(nomov_5s, bin_start_s[lo:hi]):
             windows.append((t0, t1))
             is_spt |= (epoch_start_s >= t0) & (epoch_start_s < t1)
 
     is_sib = _expand_to_epochs(sib_5s, bin_start_s, epoch_start_s, n_epochs)
     return GGIRResult(is_sib=is_sib, is_spt=is_spt, spt_ran=spt_ran, spt_windows=windows)
+
+
+def _epochs_to_bins(
+    values: np.ndarray, bin_start_s: np.ndarray, epoch_start_s: np.ndarray
+) -> np.ndarray:
+    """A per-epoch boolean on 5 s bins: each bin takes the value of the epoch holding its centre.
+
+    Bins outside the epochs are ``False``. The inverse direction of :func:`_expand_to_epochs`.
+    """
+    values = np.asarray(values, dtype=bool)
+    out = np.zeros(bin_start_s.size, dtype=bool)
+    if values.size == 0 or bin_start_s.size == 0:
+        return out
+    centres = bin_start_s + GGIR_EPOCH_SECONDS / 2.0
+    epoch = np.floor((centres - epoch_start_s[0]) / EPOCH_SECONDS).astype(np.int64)
+    inside = (epoch >= 0) & (epoch < values.size)
+    out[inside] = values[epoch[inside]]
+    return out
 
 
 def _expand_to_epochs(

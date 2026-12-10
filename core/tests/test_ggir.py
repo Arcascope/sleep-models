@@ -450,3 +450,52 @@ def test_ggir_error_fails_reraises(monkeypatch) -> None:
 
     with pytest.raises(RuntimeError):
         _stub_predictor().predict(np.zeros((10, 4)), ggir_error_fails=True)
+
+
+def _tree_sleep(epoch_start_s: np.ndarray, start: float, blocks: list[tuple[float, float]]) -> np.ndarray:
+    """Per-epoch sleep call that is True inside each ``(from_hour, to_hour)`` block."""
+    hours = (epoch_start_s - start) / 3600.0
+    return np.any([(hours >= lo) & (hours < hi) for lo, hi in blocks], axis=0)
+
+
+def test_a_sleep_call_finds_the_main_window_in_place_of_hdcza() -> None:
+    # HDCZA alone would pick the quiet first 3 h; the sleep call puts the window at 6-9 h.
+    accel = _recording([("quiet", 3.0), ("restless", 9.0)])
+    epoch_start_s = _epochs(accel)
+    hours = (epoch_start_s - accel[0, 0]) / 3600.0
+    # A 20-minute block (dropped as too short) and a 6-9 h block broken by 30 minutes of wake (filled).
+    sleep = _tree_sleep(epoch_start_s, accel[0, 0], [(1.0, 1.0 + 20 / 60), (6.0, 7.0), (7.5, 9.0)])
+
+    hdcza = ggir.evaluate(accel, epoch_start_s, epoch_start_s.size)
+    result = ggir.evaluate(accel, epoch_start_s, epoch_start_s.size, sleep)
+
+    assert hdcza.is_spt[hours < 3.0].mean() > 0.9
+    assert result.spt_ran
+    assert len(result.spt_windows) == 1
+    np.testing.assert_array_equal(result.is_spt, (hours >= 6.0) & (hours < 9.0))
+    np.testing.assert_array_equal(result.is_sib, hdcza.is_sib)
+
+
+def test_single_wake_epochs_in_a_sleep_call_do_not_split_the_main_window() -> None:
+    # Sleep 2-9 h with one 30 s wake epoch every 20 minutes: no unbroken run is longer than 30 minutes.
+    accel = _recording([("restless", 12.0)])
+    epoch_start_s = _epochs(accel)
+    hours = (epoch_start_s - accel[0, 0]) / 3600.0
+    sleep = _tree_sleep(epoch_start_s, accel[0, 0], [(2.0, 9.0)])
+    sleep[(hours >= 2.0) & (hours < 9.0) & (np.arange(hours.size) % 40 == 20)] = False
+
+    result = ggir.evaluate(accel, epoch_start_s, epoch_start_s.size, sleep)
+
+    assert len(result.spt_windows) == 1
+    np.testing.assert_array_equal(result.is_spt, (hours >= 2.0) & (hours < 9.0))
+
+
+def test_a_sleep_call_leaves_a_recording_of_at_most_the_minimum_span_all_spt() -> None:
+    accel = _night_and_day(9 * 3600)
+    epoch_start_s = accel[0, 0] + 30.0 * np.arange(accel.shape[0] // 30)
+    sleep = _tree_sleep(epoch_start_s, accel[0, 0], [(4.0, 6.0)])
+
+    result = ggir.evaluate(accel, epoch_start_s, epoch_start_s.size, sleep)
+
+    assert not result.spt_ran
+    assert result.is_spt.all()

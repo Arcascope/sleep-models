@@ -124,7 +124,8 @@ class Prediction:
     sustained-inactivity and sleep-period judgements, ``None`` without the
     filter. ``is_tree_sleep`` is the bundled sleep/wake tree's sleep call, ``None``
     when the bundle has no tree or the filter did not run; when it is set, it
-    replaces ``is_sib`` as the test for model sleep outside the sleep period.
+    finds the main sleep window (``is_spt``) in place of HDCZA's no-movement
+    test, and replaces ``is_sib`` as the test for model sleep outside it.
 
     ``psg`` is the PSG stage name per epoch, ``""`` where the epoch is not
     scored. Only a recording scored against its PSG has one
@@ -561,7 +562,8 @@ def finish_prediction(
 
     Applies the GGIR sleep filter (see :func:`predict`) to ``stage_raw`` and
     summarizes the result. With ``sleep_tree``, the tree's sleep call replaces
-    GGIR's SIB test for model sleep outside the sleep period.
+    HDCZA's no-movement test in the main sleep window estimate, and GGIR's SIB
+    test for model sleep outside that window.
     """
     from arcasleep.data.prepare import clean_accelerometer_rows
     from arcasleep.ggir import evaluate as ggir_evaluate
@@ -576,9 +578,9 @@ def finish_prediction(
             # The same rows the model scored: cleaned, and none before the origin.
             clean = clean_accelerometer_rows(np.asarray(accel, dtype=np.float64))
             clean = clean[clean[:, 0] >= origin_s]
-            ggir = ggir_evaluate(clean, epoch_start_s, epoch_start_s.shape[0])
             if sleep_tree is not None:
                 tree_sleep = tree_sleep_epochs(sleep_tree, clean, origin_s, epoch_start_s.shape[0])
+            ggir = ggir_evaluate(clean, epoch_start_s, epoch_start_s.shape[0], tree_sleep)
             stage, is_nap = _filter_labels(stage_raw, is_gap, ggir, tree_sleep)
             nap_minutes = float(np.count_nonzero(is_nap)) * EPOCH_SECONDS / 60.0
         except Exception as exc:
@@ -673,9 +675,14 @@ def predict(
     quiet wakefulness outside the main sleep window demoted to wake, and sleep
     outside that window flagged as naps but kept. Inside the window sleep is
     never flipped to wake, and a recording <= 9 h is all one main sleep window,
-    so the filter changes nothing for it. Outside the window, model sleep is
-    kept where the bundle's sleep/wake tree (:data:`SLEEP_TREE_FILE`) calls
-    sleep; a bundle without one uses GGIR's SIB judgement instead. Pass ``False``
+    so the filter changes nothing for it. On a longer recording the bundle's
+    sleep/wake tree (:data:`SLEEP_TREE_FILE`) finds the main sleep window, in
+    place of GGIR's HDCZA no-movement test: the tree's call is smoothed with
+    HDCZA's 5-minute rolling median, blocks of smoothed sleep of 30 minutes or
+    less are dropped, wake under 60 minutes between blocks is filled, and the
+    longest block in each 24 hours is the window. Outside the window, model sleep
+    is kept where the tree calls sleep. A bundle without a tree uses GGIR's HDCZA
+    and SIB judgements instead. Pass ``False``
     for the raw model argmax. If the filter itself raises, the raw prediction
     is returned with the filter columns empty and a warning;
     ``ggir_error_fails=True`` re-raises instead.
