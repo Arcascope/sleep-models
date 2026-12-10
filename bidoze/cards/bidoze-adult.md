@@ -37,9 +37,9 @@ sleep).
 
 The bundle also holds a small sleep/wake tree (`sleep_wake_tree.safetensors`,
 the [`Arcascope/arcasleep-tree-adult-accel`](https://huggingface.co/Arcascope/arcasleep-tree-adult-accel)
-model). On recordings longer than 9 hours, the sleep filter keeps model sleep
-outside the main sleep period only where this tree also calls sleep
-(`is_tree_sleep == 1`).
+model). On recordings longer than 9 hours, this tree finds the main sleep
+period (`is_spt == 1`), and the sleep filter keeps model sleep outside it only
+where the tree also calls sleep (`is_tree_sleep == 1`).
 
 Output columns:
 

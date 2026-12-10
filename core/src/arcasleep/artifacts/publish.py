@@ -649,10 +649,11 @@ def _quickstart(
     """
     if sleep_tree:
         spt_rule = (
-            "The bundled sleep/wake tree finds the main sleep period (`is_spt`): its\n"
-            "  sleep call, smoothed with a 5-minute rolling median; blocks of this longer\n"
-            "  than 30 minutes, joined across wake shorter than 60 minutes; the longest\n"
-            "  block in each 24 hours."
+            "the bundled sleep/wake tree\n"
+            "  finds the main sleep period (`is_spt`): the longest block of tree sleep in\n"
+            "  each 24 hours, after the tree's call is smoothed with a 5-minute rolling\n"
+            "  median, blocks of 30 minutes or less are dropped, and blocks less than 60\n"
+            "  minutes apart are joined."
         )
         keep_rule = "unless the bundled sleep/wake tree also calls sleep (`is_tree_sleep`)"
         keep_track = "tree sleep"
