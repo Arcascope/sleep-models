@@ -213,6 +213,25 @@ def _xylem_publish(args: argparse.Namespace) -> int:
     return 0
 
 
+def _xylem_export(args: argparse.Namespace) -> int:
+    import pandas as pd
+
+    from arcasleep_xylem.bundle import XylemBundle
+    from arcasleep_xylem.export import export_portable_bundle
+
+    bundle = XylemBundle.load(Path(args.bundle))
+    golden = None
+    if args.golden_table:
+        p = Path(args.golden_table)
+        golden = pd.read_parquet(p) if p.suffix == ".parquet" else pd.read_csv(p)
+        if "subject" in golden.columns:
+            first_subj = golden["subject"].iloc[0]
+            golden = golden[golden["subject"] == first_subj].reset_index(drop=True)
+    dst = export_portable_bundle(bundle, Path(args.output), golden_table=golden, golden_max_epochs=args.golden_epochs)
+    print(f"exported portable {FAMILY_NAME} bundle to {dst}")
+    return 0
+
+
 def add_xylem_commands(commands: argparse._SubParsersAction) -> None:
     """Register ``arcasleep xylem <train|predict|evaluate|publish>`` on the root CLI."""
     group = commands.add_parser(
@@ -268,3 +287,13 @@ def add_xylem_commands(commands: argparse._SubParsersAction) -> None:
     pub.add_argument("bundle", help="trained xylem bundle directory")
     pub.add_argument("-o", "--output", required=True, help="release output directory")
     pub.set_defaults(handler=_xylem_publish)
+
+    exp = sub.add_parser(
+        "export",
+        help="export portable Swift/Kotlin/C runtime files (m_sw_trees.json, tcn_weights.bin, xylem_runtime.json)",
+    )
+    exp.add_argument("bundle", help="trained xylem bundle directory")
+    exp.add_argument("-o", "--output", required=True, help="portable export output directory")
+    exp.add_argument("--golden-table", help="optional feature table to generate golden_parity.json test vectors")
+    exp.add_argument("--golden-epochs", type=int, default=240, help="max epochs in golden_parity.json (default: 240)")
+    exp.set_defaults(handler=_xylem_export)
