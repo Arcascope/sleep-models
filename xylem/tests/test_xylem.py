@@ -251,3 +251,114 @@ def test_end_to_end_train_save_load_predict_and_cli(tmp_path: Path):
     res = subprocess.run([sys.executable, "-m", "arcasleep.cli", "xylem", "--help"], capture_output=True, text=True)
     assert res.returncode == 0
     assert "train" in res.stdout and "predict" in res.stdout and "evaluate" in res.stdout
+
+
+def test_pr53_review_regressions(tmp_path: Path):
+    import pytest
+
+    from arcasleep_xylem.augment import (
+        AugmentConfig,
+        apply_sparse_hr_augmentation,
+        identify_hr_indicator_indices,
+        identify_hr_indices,
+    )
+    from arcasleep_xylem.bundle import predict_recording
+    from arcasleep_xylem.export import export_msw_trees, score_exported_msw
+    from arcasleep_xylem.gate import fit_msw_seed
+    from arcasleep_xylem.self_filter import SelfFilterConfig, self_filter_accel
+    from arcasleep_xylem.training import _recording_starts
+
+    # #3: HR indicators excluded from value indices and set to real dropout values
+    cols = ["motion", "hr", "hr_rel", "hr_missing", "hr_n", "hr_valid_mean_b15"]
+    assert identify_hr_indices(cols) == [1, 2]
+    miss_idx, zero_idx = identify_hr_indicator_indices(cols)
+    assert miss_idx == [3]
+    assert zero_idx == [4, 5]
+    x = np.ones((20, len(cols)), dtype=np.float32) * 0.5
+    out = apply_sparse_hr_augmentation(
+        x,
+        [1, 2],
+        np.random.default_rng(0),
+        AugmentConfig(full_hr_drop_prob=1.0, sparse_hr_prob=0.0),
+        missing_indices=miss_idx,
+        zero_indices=zero_idx,
+        scaled_missing_vals=np.array([2.5], dtype=np.float32),
+        scaled_zero_vals=np.array([-1.5, -1.5], dtype=np.float32),
+    )
+    assert np.all(out[:, [1, 2]] == 0.0)
+    assert np.all(out[:, 3] == 2.5)
+    assert np.all(out[:, [4, 5]] == -1.5)
+
+    # #10: Recording starts split on (cohort, subject)
+    df_two = pd.DataFrame(
+        {
+            "cohort": ["A", "A", "B", "B"],
+            "subject": ["1", "1", "1", "1"],
+        }
+    )
+    assert list(_recording_starts(df_two)) == [0, 0, 2, 2]
+
+    # #12: Exported tree matches LightGBM missing_type="None" when scored with NaNs
+    rng = np.random.default_rng(7)
+    x_tr = rng.normal(0.0, 1.0, size=(200, 3))
+    y_tr = (x_tr[:, 0] > 0.2).astype(np.int64)
+    persons = np.repeat(np.arange(10).astype(str), 20)
+    booster, _ = fit_msw_seed(x_tr, y_tr, np.ones(200), persons, seed=0)
+    exported = export_msw_trees([booster])
+    x_te = rng.normal(0.0, 1.0, size=(30, 3))
+    x_te[:15, 0] = np.nan
+    p_lgb = booster.predict(x_te)
+    p_exp = score_exported_msw(exported, x_te)
+    assert np.max(np.abs(p_lgb - p_exp)) < 1e-6
+
+    # #13: Self-filter on 10 Hz recording caps below 5 Hz Nyquist and removes 3 Hz tone cleanly
+    fs = 10.0
+    t = np.arange(0.0, 600.0, 1.0 / fs)
+    tone = 0.08 * np.sin(2.0 * np.pi * 3.0 * t)
+    noise = rng.normal(0.0, 0.005, size=(len(t), 3))
+    acc10 = np.column_stack([t, noise[:, 0] + tone, noise[:, 1], noise[:, 2] + 1.0])
+    cleaned, n_lines = self_filter_accel(acc10, SelfFilterConfig(min_dur_s=180.0))
+    assert n_lines == 1
+    assert np.std(cleaned[600:-600, 1]) < 0.010
+
+    # #6, #7, #8: two-regime fields preserved, missing feature raises, empty inputs_spec rejects --recording
+    rows = []
+    for s in range(2):
+        for ep in range(80):
+            y = 0 if ep < 20 or ep >= 60 else (1 if ep < 40 else (2 if ep < 50 else 3))
+            rows.append(
+                {
+                    "cohort": "c0",
+                    "subject": f"s{s}",
+                    "person": f"p{s}",
+                    "epoch": ep,
+                    "y4": y,
+                    "feat_a": 2.0 if y == 0 else -2.0,
+                    "hr": 70.0 if y == 0 else 55.0,
+                }
+            )
+    tdf = pd.DataFrame(rows)
+    gate = GateConfig(mode="two_regime", tau_reenter=0.72, min_bout_reenter_epochs=8, reenter_lookback_epochs=120)
+    b = train_xylem(
+        tdf,
+        ["feat_a", "hr"],
+        tier="whoop_history",
+        cfg=TrainConfig(
+            seeds=(0,),
+            window_epochs=80,
+            tcn_steps=5,
+            tcn_batch_size=2,
+            tcn=TCNConfig(d_model=8, dilations=(1, 2)),
+            gate=gate,
+        ),
+    )
+    assert b.gate_cfg.tau_reenter == pytest.approx(0.72)
+    assert b.gate_cfg.min_bout_reenter_epochs == 8
+    assert b.gate_cfg.reenter_lookback_epochs == 120
+    with pytest.raises(ValueError, match="missing required feature"):
+        predict_table(b, tdf[["epoch", "hr"]])
+    # Missing HR explicitly allowed
+    pred_nohr = predict_table(b, tdf[["epoch", "feat_a"]], allow_missing_hr=True)
+    assert len(pred_nohr) == len(tdf)
+    with pytest.raises(ValueError, match="inputs_spec"):
+        predict_recording(b, acc10[:100])

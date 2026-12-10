@@ -72,23 +72,28 @@ def _xylem_train(args: argparse.Namespace) -> int:
 
 
 def _xylem_predict(args: argparse.Namespace) -> int:
+    from dataclasses import replace
+
     import pandas as pd
 
     from arcasleep_xylem.bundle import XylemBundle, predict_recording, predict_table
-    from arcasleep_xylem.gate import GateConfig
 
     bundle = XylemBundle.load(Path(args.bundle))
-    gate_override = None
+    overrides: dict[str, object] = {}
     if args.gate_mode is not None:
-        gate_override = GateConfig(
-            mode=args.gate_mode,
-            tau_enter=args.tau_enter if args.tau_enter is not None else bundle.gate_cfg.tau_enter,
-            tau_stay=args.tau_stay if args.tau_stay is not None else bundle.gate_cfg.tau_stay,
-            min_bout_epochs=(
-                args.min_bout_epochs if args.min_bout_epochs is not None else bundle.gate_cfg.min_bout_epochs
-            ),
-            max_gap_bridge_epochs=bundle.gate_cfg.max_gap_bridge_epochs,
-            o_sw=bundle.gate_cfg.o_sw,
+        overrides["mode"] = args.gate_mode
+    if args.tau_enter is not None:
+        overrides["tau_enter"] = args.tau_enter
+    if args.tau_stay is not None:
+        overrides["tau_stay"] = args.tau_stay
+    if args.min_bout_epochs is not None:
+        overrides["min_bout_epochs"] = args.min_bout_epochs
+    gate_override = replace(bundle.gate_cfg, **overrides) if overrides else None
+
+    hr_files: list[str] | None = args.heart_rate
+    if hr_files is not None and len(hr_files) != len(args.inputs):
+        raise SystemExit(
+            f"--heart-rate requires one file per input ({len(args.inputs)} inputs, got {len(hr_files)} HR files)."
         )
 
     out_path = Path(args.output)
@@ -98,15 +103,15 @@ def _xylem_predict(args: argparse.Namespace) -> int:
     else:
         out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    for src in args.inputs:
+    for idx, src in enumerate(args.inputs):
         p = Path(src)
         if args.recording:
             from arcasleep.predict import read_accelerometer
 
             accel = read_accelerometer(p)
             hr = None
-            if args.heart_rate:
-                hr_df = pd.read_csv(args.heart_rate)
+            if hr_files is not None:
+                hr_df = pd.read_csv(hr_files[idx])
                 hr = hr_df.iloc[:, :2].to_numpy()
             pred = predict_recording(bundle, accel, hr, gate_override=gate_override, self_filter=args.self_filter)
         else:
@@ -140,7 +145,7 @@ def _xylem_evaluate(args: argparse.Namespace) -> int:
         for rec in manifest.itertuples(index=False):
             src = Path(rec.path)
             df = pd.read_parquet(src) if src.suffix == ".parquet" else pd.read_csv(src)
-            if "stage" in df.columns and bundle is None:
+            if "stage" in df.columns:
                 stages = df["stage"].to_numpy()
             else:
                 if bundle is None:
@@ -180,16 +185,24 @@ def _xylem_evaluate(args: argparse.Namespace) -> int:
 
     bundle = XylemBundle.load(Path(args.bundle))
     df = pd.read_parquet(args.table) if str(args.table).endswith(".parquet") else pd.read_csv(args.table)
-    group_col = "subject" if "subject" in df.columns else None
+    group_cols = [c for c in ("cohort", "subject") if c in df.columns]
     per_rec = []
-    if group_col:
-        for subj, grp in df.groupby(group_col, sort=False):
+    if group_cols:
+        for key, grp in df.groupby(group_cols, sort=False):
+            if "epoch" in grp.columns:
+                grp = grp.sort_values("epoch", kind="mergesort")
             pred = predict_table(bundle, grp)
             in_psg = grp["in_psg"].to_numpy(dtype=bool) if "in_psg" in grp.columns else slice(None)
             m = score_psg_recording(grp[args.label_col].to_numpy()[in_psg], pred["stage"].to_numpy()[in_psg])
-            m["subject"] = str(subj)
+            if len(group_cols) == 2:
+                m["cohort"] = str(key[0])
+                m["subject"] = str(key[1])
+            else:
+                m["subject"] = str(key[0] if isinstance(key, tuple) else key)
             per_rec.append(m)
     else:
+        if "epoch" in df.columns:
+            df = df.sort_values("epoch", kind="mergesort")
         pred = predict_table(bundle, df)
         in_psg = df["in_psg"].to_numpy(dtype=bool) if "in_psg" in df.columns else slice(None)
         m = score_psg_recording(df[args.label_col].to_numpy()[in_psg], pred["stage"].to_numpy()[in_psg])
@@ -198,7 +211,8 @@ def _xylem_evaluate(args: argparse.Namespace) -> int:
 
     res = pd.DataFrame(per_rec)
     res.to_csv(out_dir / "psg_per_recording.csv", index=False)
-    summary = res.drop(columns=["subject"]).mean(numeric_only=True).to_dict()
+    drop_cols = [c for c in ("cohort", "subject") if c in res.columns]
+    summary = res.drop(columns=drop_cols).mean(numeric_only=True).to_dict()
     (out_dir / "psg_summary.json").write_text(json.dumps(summary, indent=2))
     print(json.dumps(summary, indent=2))
     return 0
@@ -263,7 +277,12 @@ def add_xylem_commands(commands: argparse._SubParsersAction) -> None:
     pr.add_argument("inputs", nargs="+", help="recording files (with --recording) or feature tables")
     pr.add_argument("-o", "--output", required=True, help="output CSV path (or directory for multiple inputs)")
     pr.add_argument("--recording", action="store_true", help="inputs are raw accelerometer files")
-    pr.add_argument("--heart-rate", help="optional heart-rate CSV (t, bpm) for --recording")
+    pr.add_argument(
+        "--heart-rate",
+        nargs="+",
+        default=None,
+        help="optional heart-rate CSV(s) (t, bpm) for --recording (one per input, matched positionally)",
+    )
     pr.add_argument("--gate-mode", choices=("hysteresis", "two_regime", "offset"), default=None)
     pr.add_argument("--self-filter", action="store_true", help="remove steady narrow-band vibration lines before scoring")
     pr.add_argument("--tau-enter", type=float, default=None)

@@ -102,7 +102,21 @@ class XylemBundle:
         )
 
 
-def _extract_matrix(table: pd.DataFrame, columns: list[str]) -> np.ndarray:
+def _is_hr_column(name: str) -> bool:
+    return name == "hr" or name.startswith("hr_") or "_hr_" in name or name.endswith("_hr")
+
+
+def _extract_matrix(
+    table: pd.DataFrame,
+    columns: list[str],
+    *,
+    allow_missing_hr: bool = False,
+) -> np.ndarray:
+    missing = [c for c in columns if c not in table.columns]
+    if allow_missing_hr:
+        missing = [c for c in missing if not _is_hr_column(c)]
+    if missing:
+        raise ValueError(f"Input table is missing required feature columns: {missing[:10]}")
     x = np.full((len(table), len(columns)), np.nan, dtype=np.float64)
     for j, col in enumerate(columns):
         if col in table.columns:
@@ -115,6 +129,7 @@ def predict_table(
     table: pd.DataFrame,
     *,
     gate_override: GateConfig | None = None,
+    allow_missing_hr: bool = False,
 ) -> pd.DataFrame:
     """Run Stage 1 -> Stage 2 -> Stage 3 on one ordered recording feature table."""
     n = len(table)
@@ -129,7 +144,7 @@ def predict_table(
         out["stage"] = np.empty(0, dtype=np.int8)
         return out
 
-    x_base = _extract_matrix(table, bundle.base_feature_names)
+    x_base = _extract_matrix(table, bundle.base_feature_names, allow_missing_hr=allow_missing_hr)
     present = np.any(np.isfinite(x_base), axis=1)
 
     # Stage 1: M_sw LightGBM ensemble + 24h hysteresis gate.
@@ -168,6 +183,11 @@ def predict_recording(
     self_filter: bool = False,
 ) -> pd.DataFrame:
     """Score one raw recording (t, x, y, z in g + optional t, bpm) with a XylemBundle."""
+    if not bundle.inputs_spec or "features" not in bundle.inputs_spec:
+        raise ValueError(
+            f"Bundle tier={bundle.tier!r} does not define raw-accelerometer inputs_spec; "
+            "pass a precomputed feature table instead of --recording."
+        )
     from arcasleep_tree import recording as tree_recording
 
     if self_filter:

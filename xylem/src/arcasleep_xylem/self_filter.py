@@ -12,7 +12,7 @@ Operates on a single recording ``(t, x, y, z)`` without external reference senso
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from scipy.ndimage import median_filter
@@ -129,7 +129,7 @@ def self_filter_accel(
     """
     cfg = cfg or SelfFilterConfig()
     arr = np.asarray(accel, dtype=np.float64)
-    if len(arr) < int(cfg.win_s * cfg.fs):
+    if len(arr) < 20:
         return arr.copy(), 0
 
     order = np.argsort(arr[:, 0], kind="stable")
@@ -141,13 +141,28 @@ def self_filter_accel(
     if dur < cfg.win_s:
         return arr.copy(), 0
 
-    # Uniform grid for STFT detection.
-    n_u = int(np.floor(dur * cfg.fs)) + 1
-    tu = t0 + np.arange(n_u, dtype=np.float64) / cfg.fs
+    # Measure native sampling rate and cap search band strictly below measured Nyquist.
+    dt = np.diff(t)
+    dt_pos = dt[(dt > 0.0) & (dt < 1.0)]
+    if len(dt_pos) == 0:
+        return arr.copy(), 0
+    fs_meas = float(1.0 / np.median(dt_pos))
+    nyquist = 0.5 * fs_meas
+    f_max_eff = min(cfg.f_max_cap, 0.96 * nyquist)
+    if f_max_eff <= cfg.f_min:
+        return arr.copy(), 0
+
+    # Uniform grid at measured sampling rate (never upsampling past native Nyquist).
+    fs_grid = fs_meas
+    n_u = int(np.floor(dur * fs_grid)) + 1
+    if n_u < int(cfg.win_s * fs_grid):
+        return arr.copy(), 0
+    tu = t0 + np.arange(n_u, dtype=np.float64) / fs_grid
     gu = np.column_stack([np.interp(tu, t, g[:, axis]) for axis in range(3)])
 
-    times, freqs, psd = _stft_summed_psd(gu, cfg.fs, cfg.win_s, cfg.hop_s)
-    lines = _detect_and_track_lines(times, freqs, psd, cfg)
+    eff_cfg = replace(cfg, fs=fs_grid, f_max_cap=f_max_eff)
+    times, freqs, psd = _stft_summed_psd(gu, fs_grid, eff_cfg.win_s, eff_cfg.hop_s)
+    lines = _detect_and_track_lines(times, freqs, psd, eff_cfg)
     if not lines:
         return arr.copy(), 0
 

@@ -28,12 +28,15 @@ from arcasleep_xylem.history import HISTORY_COLUMNS, compute_causal_history
 from arcasleep_xylem.hmm import decode_inside_bouts
 from arcasleep_xylem.tcn import predict_tcn_probs
 
+_MISSING_TYPE_MAP = {"None": 0, "Zero": 1, "NaN": 2}
+
 
 def _flatten_lgb_tree(node: dict[str, Any]) -> dict[str, Any]:
     """Convert one LightGBM recursive tree dict into compact flat arrays."""
     split_feature: list[int] = []
     threshold: list[float] = []
     default_left: list[int] = []
+    missing_type: list[int] = []
     left_child: list[int] = []
     right_child: list[int] = []
     leaf_value: list[float] = []
@@ -44,6 +47,7 @@ def _flatten_lgb_tree(node: dict[str, Any]) -> dict[str, Any]:
             split_feature.append(-1)
             threshold.append(0.0)
             default_left.append(1)
+            missing_type.append(2)
             left_child.append(-1)
             right_child.append(-1)
             leaf_value.append(float(nd["leaf_value"]))
@@ -51,6 +55,7 @@ def _flatten_lgb_tree(node: dict[str, Any]) -> dict[str, Any]:
         split_feature.append(int(nd["split_feature"]))
         threshold.append(float(nd["threshold"]))
         default_left.append(1 if nd.get("default_left", True) else 0)
+        missing_type.append(_MISSING_TYPE_MAP.get(str(nd.get("missing_type", "NaN")), 2))
         left_child.append(-1)
         right_child.append(-1)
         leaf_value.append(0.0)
@@ -65,6 +70,7 @@ def _flatten_lgb_tree(node: dict[str, Any]) -> dict[str, Any]:
         "split_feature": split_feature,
         "threshold": threshold,
         "default_left": default_left,
+        "missing_type": missing_type,
         "left_child": left_child,
         "right_child": right_child,
         "leaf_value": leaf_value,
@@ -91,6 +97,7 @@ def score_exported_msw(exported: dict[str, Any], x: np.ndarray) -> np.ndarray:
             sf = tr["split_feature"]
             th = tr["threshold"]
             dl = tr["default_left"]
+            mt = tr.get("missing_type")
             lc = tr["left_child"]
             rc = tr["right_child"]
             lv = tr["leaf_value"]
@@ -98,10 +105,20 @@ def score_exported_msw(exported: dict[str, Any], x: np.ndarray) -> np.ndarray:
                 node = 0
                 while sf[node] >= 0:
                     val = x[i, sf[node]]
-                    if not np.isfinite(val):
-                        go_left = bool(dl[node])
-                    else:
-                        go_left = val <= th[node]
+                    mtype = mt[node] if mt is not None else 2
+                    if mtype == 0:  # LightGBM missing_type="None": NaN treated as 0.0
+                        v = 0.0 if not np.isfinite(val) else val
+                        go_left = v <= th[node]
+                    elif mtype == 1:  # LightGBM missing_type="Zero": 0.0 and NaN take default_left
+                        if (not np.isfinite(val)) or val == 0.0:
+                            go_left = bool(dl[node])
+                        else:
+                            go_left = val <= th[node]
+                    else:  # LightGBM missing_type="NaN": NaN takes default_left
+                        if not np.isfinite(val):
+                            go_left = bool(dl[node])
+                        else:
+                            go_left = val <= th[node]
                     node = lc[node] if go_left else rc[node]
                 margin[i] += lv[node]
         probs[m_idx] = 1.0 / (1.0 + np.exp(-np.clip(margin, -40.0, 40.0)))

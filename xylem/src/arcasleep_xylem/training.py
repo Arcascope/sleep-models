@@ -11,7 +11,7 @@ Training flow (no test-person leakage):
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -21,15 +21,16 @@ from arcasleep_xylem.augment import (
     AugmentConfig,
     apply_feature_noise_and_dropout,
     apply_sparse_hr_augmentation,
+    identify_hr_indicator_indices,
     identify_hr_indices,
     splice_wake_block,
 )
 from arcasleep_xylem.bundle import XylemBundle
 from arcasleep_xylem.gate import (
     GateConfig,
+    apply_hysteresis_gate,
     fit_msw_seed,
     fit_share_offset,
-    logit,
 )
 from arcasleep_xylem.history import HISTORY_COLUMNS, compute_causal_history
 from arcasleep_xylem.hmm import SleepHMM
@@ -56,11 +57,27 @@ class TrainConfig:
     augment: AugmentConfig = AugmentConfig()
 
 
+def _contiguous_runs(mask: np.ndarray) -> list[tuple[int, int]]:
+    """Return ``(start, stop)`` half-open spans of contiguous True runs in a 1D boolean mask."""
+    if len(mask) == 0:
+        return []
+    m = np.asarray(mask, dtype=bool)
+    edges = np.diff(np.r_[False, m, False].astype(np.int8))
+    starts = np.flatnonzero(edges == 1)
+    stops = np.flatnonzero(edges == -1)
+    return [(int(a), int(b)) for a, b in zip(starts, stops)]
+
+
 def _recording_starts(df: pd.DataFrame) -> np.ndarray:
+    """Compute per-row recording start index keyed by ``(cohort, subject)`` (or ``subject``)."""
     if "subject" not in df.columns:
         return np.zeros(len(df), dtype=np.int64)
     subj = df["subject"].astype(str).to_numpy()
-    change = np.r_[True, subj[1:] != subj[:-1]]
+    if "cohort" in df.columns:
+        coh = df["cohort"].astype(str).to_numpy()
+        change = np.r_[True, (subj[1:] != subj[:-1]) | (coh[1:] != coh[:-1])]
+    else:
+        change = np.r_[True, subj[1:] != subj[:-1]]
     starts = np.flatnonzero(change)
     out = np.empty(len(df), dtype=np.int64)
     for a, b in zip(starts, np.r_[starts[1:], len(df)]):
@@ -68,11 +85,26 @@ def _recording_starts(df: pd.DataFrame) -> np.ndarray:
     return out
 
 
+def _sort_recordings(df: pd.DataFrame) -> pd.DataFrame:
+    """Preserve recording order while sorting epochs chronologically within each recording."""
+    if "epoch" not in df.columns or len(df) == 0:
+        return df.reset_index(drop=True)
+    starts = _recording_starts(df)
+    bounds = np.r_[np.flatnonzero(np.r_[True, starts[1:] != starts[:-1]]), len(df)]
+    order = np.empty(len(df), dtype=np.int64)
+    for a, b in zip(bounds[:-1], bounds[1:]):
+        ep = df["epoch"].iloc[a:b].to_numpy()
+        order[a:b] = a + np.argsort(ep, kind="mergesort")
+    return df.iloc[order].reset_index(drop=True)
+
+
 def _extract_feature_matrix(df: pd.DataFrame, columns: list[str]) -> np.ndarray:
-    x = np.full((len(df), len(columns)), np.nan, dtype=np.float64)
+    missing = [c for c in columns if c not in df.columns]
+    if missing:
+        raise ValueError(f"Training table is missing required feature columns: {missing[:10]}")
+    x = np.empty((len(df), len(columns)), dtype=np.float64)
     for j, col in enumerate(columns):
-        if col in df.columns:
-            x[:, j] = pd.to_numeric(df[col], errors="coerce").to_numpy(dtype=np.float64)
+        x[:, j] = pd.to_numeric(df[col], errors="coerce").to_numpy(dtype=np.float64)
     return x
 
 
@@ -84,17 +116,22 @@ def _build_training_windows(
     starts: np.ndarray,
     scaler: FeatureScaler,
     hr_indices: list[int],
+    missing_indices: list[int],
+    zero_indices: list[int],
+    scaled_missing_vals: np.ndarray | None,
+    scaled_zero_vals: np.ndarray | None,
     cfg: TrainConfig,
     rng: np.random.Generator,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Slice recordings into fixed-length TCN windows with multi-device augmentations."""
     bounds = np.r_[np.flatnonzero(np.r_[True, starts[1:] != starts[:-1]]), len(x_base)]
-    # Pool of wake donor slices for spliced-wake augmentation.
+    # Pool of contiguous wake donor runs for spliced-wake augmentation (no cross-bout jumps).
     wake_donors = []
     for a, b in zip(bounds[:-1], bounds[1:]):
-        w_idx = np.flatnonzero(y4[a:b] == 0)
-        if len(w_idx) >= cfg.augment.splice_min_epochs:
-            wake_donors.append(x_base[a:b][w_idx])
+        rec_x_ab = x_base[a:b]
+        for ra, rb in _contiguous_runs(y4[a:b] == 0):
+            if rb - ra >= cfg.augment.splice_min_epochs:
+                wake_donors.append(rec_x_ab[ra:rb])
 
     win = cfg.window_epochs
     n_feat = x_base.shape[1] + 1 + len(HISTORY_COLUMNS)
@@ -116,10 +153,20 @@ def _build_training_windows(
             variants.append((sx, sc, sps, sy4, shist, True))
 
         for vx, _vc, vps, vy4, vhist, is_aug in variants:
+            v_present = np.any(np.isfinite(vx), axis=1)
             raw = np.column_stack([vx, vps, *(vhist[c] for c in HISTORY_COLUMNS)])
             scaled = scaler.transform(raw)
             if is_aug or rng.random() < 0.5:
-                scaled = apply_sparse_hr_augmentation(scaled, hr_indices, rng, cfg.augment)
+                scaled = apply_sparse_hr_augmentation(
+                    scaled,
+                    hr_indices,
+                    rng,
+                    cfg.augment,
+                    missing_indices=missing_indices,
+                    zero_indices=zero_indices,
+                    scaled_missing_vals=scaled_missing_vals,
+                    scaled_zero_vals=scaled_zero_vals,
+                )
                 scaled = apply_feature_noise_and_dropout(scaled, rng, cfg.augment)
 
             t_len = len(scaled)
@@ -136,7 +183,7 @@ def _build_training_windows(
                 is_sleep = (y_sub >= 1) & (y_sub <= 3)
                 yw[:chunk_len] = np.where(is_sleep, y_sub - 1, 0)
                 mw[:chunk_len] = is_sleep.astype(np.float32)
-                pw[:chunk_len] = True
+                pw[:chunk_len] = v_present[sl]
 
                 if mw.sum() > 0:
                     x_list.append(xw)
@@ -164,8 +211,9 @@ def train_xylem(
 ) -> XylemBundle:
     """Train a complete XylemBundle from a labeled CIRQA-style feature table."""
     cfg = cfg or TrainConfig()
-    df = table.reset_index(drop=True)
+    df = _sort_recordings(table)
     x_base = _extract_feature_matrix(df, base_feature_names)
+    present_all = np.any(np.isfinite(x_base), axis=1)
     # Drop unlabeled rows (e.g. donor padding where y4 < 0 or NaN) for M_sw fitting.
     y4_raw = pd.to_numeric(df[label_col], errors="coerce").to_numpy(dtype=np.float64)
     labeled = np.isfinite(y4_raw) & (y4_raw >= 0) & (y4_raw <= 3)
@@ -184,9 +232,11 @@ def train_xylem(
 
     if inputs_spec is None and tier in ("hr", "nohr"):
         try:
-            from arcasleep_tree import enhanced_actigraphy
+            from arcasleep_tree import enhanced_actigraphy, features
 
-            inputs_spec = enhanced_actigraphy.release_inputs(tier == "hr")
+            cand = enhanced_actigraphy.release_inputs(tier == "hr")
+            cand_names = set(features.feature_names(cand))
+            inputs_spec = cand if set(base_feature_names).issubset(cand_names) else {}
         except ImportError:
             inputs_spec = {}
 
@@ -214,7 +264,13 @@ def train_xylem(
         oof_p_sleep = b.predict(x_base)
 
     o_sw = fit_share_offset(oof_p_sleep[labeled], y_sleep[labeled])
-    oof_calls = (logit(oof_p_sleep) + o_sw > 0.0).astype(np.int8)
+    gate_cfg = replace(cfg.gate, o_sw=o_sw)
+    bounds = np.r_[np.flatnonzero(np.r_[True, starts[1:] != starts[:-1]]), len(df)]
+    oof_p_sleep = np.where(present_all, np.clip(oof_p_sleep, 0.0, 1.0), 0.0)
+    oof_calls = np.zeros(len(df), dtype=np.int8)
+    for a, b in zip(bounds[:-1], bounds[1:]):
+        rec_mask = apply_hysteresis_gate(oof_p_sleep[a:b], gate_cfg)
+        oof_calls[a:b] = np.where(present_all[a:b], rec_mask, 0).astype(np.int8)
 
     # Step 2: Fit final M_sw seed ensemble on all labeled training data.
     print(f"[xylem] Step 2/5: fitting final M_sw ({len(cfg.seeds)} seeds, o_sw={o_sw:+.3f})...", flush=True)
@@ -230,6 +286,21 @@ def train_xylem(
     tcn_raw_all = np.column_stack([x_base, oof_p_sleep, *(oof_hist[c] for c in HISTORY_COLUMNS)])
     scaler = FeatureScaler.fit(tcn_raw_all)
     hr_indices = identify_hr_indices(base_feature_names)
+    missing_indices, zero_indices = identify_hr_indicator_indices(base_feature_names)
+    scaled_missing_vals = (
+        np.clip((1.0 - scaler.median[missing_indices]) / scaler.scale[missing_indices], -scaler.clip, scaler.clip).astype(
+            np.float32
+        )
+        if missing_indices
+        else None
+    )
+    scaled_zero_vals = (
+        np.clip((0.0 - scaler.median[zero_indices]) / scaler.scale[zero_indices], -scaler.clip, scaler.clip).astype(
+            np.float32
+        )
+        if zero_indices
+        else None
+    )
 
     # Step 4: Train 3-class TCN seed ensemble with sparse-HR and spliced-wake augmentations.
     tcn_params = []
@@ -237,7 +308,19 @@ def train_xylem(
         print(f"[xylem] Step 4/5: training TCN seed {seed} ({cfg.tcn_steps} steps)...", flush=True)
         seed_rng = np.random.default_rng(seed + 42)
         xw, yw, mw, pw = _build_training_windows(
-            x_base, oof_calls, oof_p_sleep, y4, starts, scaler, hr_indices, cfg, seed_rng
+            x_base,
+            oof_calls,
+            oof_p_sleep,
+            y4,
+            starts,
+            scaler,
+            hr_indices,
+            missing_indices,
+            zero_indices,
+            scaled_missing_vals,
+            scaled_zero_vals,
+            cfg,
+            seed_rng,
         )
         params = train_tcn_seed(
             cfg.tcn,
@@ -254,7 +337,6 @@ def train_xylem(
 
     # Fit 3-class share offsets on sleep epochs using batched fixed-length windows (fast on GPU).
     print("[xylem] Step 5/5: fitting 3-class share offsets & Stage-3 HMM...", flush=True)
-    bounds = np.r_[np.flatnonzero(np.r_[True, starts[1:] != starts[:-1]]), len(df)]
     tcn_x_all = scaler.transform(tcn_raw_all)
     p_ldr_all = np.zeros((len(df), 3), dtype=np.float64)
     win = cfg.window_epochs
@@ -268,7 +350,7 @@ def train_xylem(
             xw = np.zeros((win, n_feat), dtype=np.float32)
             pw = np.zeros(win, dtype=bool)
             xw[:clen] = tcn_x_all[off:end]
-            pw[:clen] = True
+            pw[:clen] = present_all[off:end]
             chunks_x.append(xw)
             chunks_p.append(pw)
             spans.append((off, end))
@@ -299,23 +381,14 @@ def train_xylem(
         np.log(np.clip(p_ldr_all[sleep_rows], 1e-7, 1.0)), y4[sleep_rows] - 1
     )
 
-    # Step 5: Fit Stage-3 3-class HMM on contiguous PSG sleep sequences.
+    # Step 5: Fit Stage-3 3-class HMM on contiguous PSG sleep bouts (never across wake gaps).
     y3_seqs = []
     for a, b in zip(bounds[:-1], bounds[1:]):
         rec_y = y4[a:b]
-        rec_y = rec_y[(rec_y >= 1) & (rec_y <= 3)] - 1
-        if len(rec_y) > 0:
-            y3_seqs.append(rec_y)
+        sleep_m = (rec_y >= 1) & (rec_y <= 3)
+        for ra, rb in _contiguous_runs(sleep_m):
+            y3_seqs.append(rec_y[ra:rb] - 1)
     hmm = SleepHMM.fit(y3_seqs, gamma=cfg.hmm_gamma)
-
-    gate_cfg = GateConfig(
-        mode=cfg.gate.mode,
-        tau_enter=cfg.gate.tau_enter,
-        tau_stay=cfg.gate.tau_stay,
-        min_bout_epochs=cfg.gate.min_bout_epochs,
-        max_gap_bridge_epochs=cfg.gate.max_gap_bridge_epochs,
-        o_sw=o_sw,
-    )
 
     return XylemBundle(
         tier=tier,

@@ -29,13 +29,36 @@ class AugmentConfig:
     col_dropout_prob: float = 0.08
 
 
+_HR_MISSING_NAMES = {"hr_missing"}
+_HR_ZERO_PREFIXES = ("hr_n", "hr_valid")
+
+
+def _is_hr_col(name: str) -> bool:
+    return name == "hr" or name.startswith("hr_") or "_hr_" in name or name.endswith("_hr")
+
+
+def _is_hr_missing_col(name: str) -> bool:
+    return name in _HR_MISSING_NAMES or name.endswith("_hr_missing")
+
+
+def _is_hr_zero_col(name: str) -> bool:
+    return name == "hr_n" or name == "hr_valid" or name.startswith(_HR_ZERO_PREFIXES)
+
+
 def identify_hr_indices(feature_names: list[str]) -> list[int]:
-    """Return column indices whose names represent heart-rate features."""
+    """Return column indices whose names represent heart-rate value features (excluding missing/count indicators)."""
     return [
         i
         for i, name in enumerate(feature_names)
-        if name == "hr" or name.startswith("hr_") or "_hr_" in name or name.endswith("_hr")
+        if _is_hr_col(name) and not _is_hr_missing_col(name) and not _is_hr_zero_col(name)
     ]
+
+
+def identify_hr_indicator_indices(feature_names: list[str]) -> tuple[list[int], list[int]]:
+    """Return ``(missing_indices, zero_indices)`` for HR availability/count indicators."""
+    missing = [i for i, name in enumerate(feature_names) if _is_hr_missing_col(name)]
+    zeros = [i for i, name in enumerate(feature_names) if _is_hr_zero_col(name)]
+    return missing, zeros
 
 
 def apply_sparse_hr_augmentation(
@@ -43,14 +66,28 @@ def apply_sparse_hr_augmentation(
     hr_indices: list[int],
     rng: np.random.Generator,
     cfg: AugmentConfig,
+    *,
+    missing_indices: list[int] | None = None,
+    zero_indices: list[int] | None = None,
+    scaled_missing_vals: np.ndarray | None = None,
+    scaled_zero_vals: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Apply sparse-HR cadence or full HR dropout to a standardized window ``(T, F)``."""
+    """Apply sparse-HR cadence or full HR dropout to a standardized window ``(T, F)``.
+
+    When ``missing_indices`` / ``zero_indices`` and their scaled dropout values are provided,
+    full HR dropout sets ``hr_missing`` to its scaled ``1.0`` value and ``hr_n`` / ``hr_valid*``
+    to their scaled ``0.0`` values, matching real missing-HR nights.
+    """
     if not hr_indices:
         return x
     out = x.copy()
     u = float(rng.random())
     if u < cfg.full_hr_drop_prob:
         out[:, hr_indices] = 0.0
+        if missing_indices and scaled_missing_vals is not None:
+            out[:, missing_indices] = scaled_missing_vals
+        if zero_indices and scaled_zero_vals is not None:
+            out[:, zero_indices] = scaled_zero_vals
         return out
     if u < cfg.full_hr_drop_prob + cfg.sparse_hr_prob:
         stride = int(rng.integers(cfg.sparse_hr_stride_min, cfg.sparse_hr_stride_max + 1))
@@ -65,6 +102,10 @@ def apply_sparse_hr_augmentation(
         sampled = np.zeros((len(out), len(cols)), dtype=out.dtype)
         sampled[valid] = out[last_idx[valid]][:, cols]
         out[:, cols] = sampled
+        if missing_indices and scaled_missing_vals is not None:
+            out[~keep, missing_indices] = scaled_missing_vals
+        if zero_indices and scaled_zero_vals is not None:
+            out[~keep, zero_indices] = scaled_zero_vals
     return out
 
 
@@ -144,6 +185,7 @@ __all__ = [
     "HISTORY_COLUMNS",
     "apply_feature_noise_and_dropout",
     "apply_sparse_hr_augmentation",
+    "identify_hr_indicator_indices",
     "identify_hr_indices",
     "splice_wake_block",
 ]
