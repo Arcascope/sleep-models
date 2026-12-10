@@ -1221,6 +1221,9 @@ def build_parser() -> argparse.ArgumentParser:
     for family in family_names():
         _add_family_commands(commands, family)
     _add_tree_commands(commands)
+    from arcasleep_xylem.cli import add_xylem_commands
+
+    add_xylem_commands(commands)
 
     process = commands.add_parser(
         "process", help="build the feature cache one dataset directory at a time"
