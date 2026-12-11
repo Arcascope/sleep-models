@@ -39,10 +39,14 @@ def _xylem_train(args: argparse.Namespace) -> int:
     import pandas as pd
 
     from arcasleep_xylem.gate import GateConfig
-    from arcasleep_xylem.training import TrainConfig, train_xylem
+    from arcasleep_xylem.training import TrainConfig, check_unique_epochs, train_xylem
 
     parts = [pd.read_parquet(t) if str(t).endswith(".parquet") else pd.read_csv(t) for t in args.table]
     df = pd.concat(parts, ignore_index=True)
+    try:
+        check_unique_epochs(df)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
     if args.features:
         feature_names = [c.strip() for c in args.features.split(",") if c.strip()]
     else:
@@ -151,6 +155,7 @@ def _xylem_evaluate(args: argparse.Namespace) -> int:
         score_psg_recording,
         score_zero_nap_day,
     )
+    from arcasleep_xylem.training import check_unique_epochs, recording_key_columns
 
     out_dir = Path(args.output)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -203,20 +208,21 @@ def _xylem_evaluate(args: argparse.Namespace) -> int:
 
     bundle = XylemBundle.load(Path(args.bundle))
     df = pd.read_parquet(args.table) if str(args.table).endswith(".parquet") else pd.read_csv(args.table)
-    group_cols = [c for c in ("cohort", "subject") if c in df.columns]
+    try:
+        check_unique_epochs(df)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    group_cols = recording_key_columns(df)
     per_rec = []
     if group_cols:
-        for key, grp in df.groupby(group_cols, sort=False):
+        for key, grp in df.groupby(group_cols, sort=False, dropna=False):
             if "epoch" in grp.columns:
                 grp = grp.sort_values("epoch", kind="mergesort")
             pred = predict_table(bundle, grp)
             in_psg = grp["in_psg"].to_numpy(dtype=bool) if "in_psg" in grp.columns else slice(None)
             m = score_psg_recording(grp[args.label_col].to_numpy()[in_psg], pred["stage"].to_numpy()[in_psg])
-            if len(group_cols) == 2:
-                m["cohort"] = str(key[0])
-                m["subject"] = str(key[1])
-            else:
-                m["subject"] = str(key[0] if isinstance(key, tuple) else key)
+            for col, val in zip(group_cols, key if isinstance(key, tuple) else (key,)):
+                m[col] = str(val)
             per_rec.append(m)
     else:
         if "epoch" in df.columns:
@@ -229,7 +235,7 @@ def _xylem_evaluate(args: argparse.Namespace) -> int:
 
     res = pd.DataFrame(per_rec)
     res.to_csv(out_dir / "psg_per_recording.csv", index=False)
-    drop_cols = [c for c in ("cohort", "subject") if c in res.columns]
+    drop_cols = [c for c in ("cohort", "subject", "copy") if c in res.columns]
     summary = res.drop(columns=drop_cols).mean(numeric_only=True).to_dict()
     (out_dir / "psg_summary.json").write_text(json.dumps(summary, indent=2))
     print(json.dumps(summary, indent=2))

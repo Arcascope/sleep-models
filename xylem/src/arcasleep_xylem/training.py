@@ -68,16 +68,44 @@ def _contiguous_runs(mask: np.ndarray) -> list[tuple[int, int]]:
     return [(int(a), int(b)) for a, b in zip(starts, stops)]
 
 
+RECORDING_KEYS = ("cohort", "subject", "copy")
+
+
+def recording_key_columns(df: pd.DataFrame) -> list[str]:
+    """The columns of ``RECORDING_KEYS`` present in ``df``; together they name one recording."""
+    return [c for c in RECORDING_KEYS if c in df.columns]
+
+
+def check_unique_epochs(df: pd.DataFrame) -> None:
+    """Raise if any recording has the same epoch twice.
+
+    Two copies of a night (for example wake-padded and unpadded) need distinct
+    ``copy`` values or distinct subject IDs; otherwise they would be read as one
+    recording with every epoch twice.
+    """
+    keys = recording_key_columns(df)
+    if not keys or "epoch" not in df.columns:
+        return
+    dup = df.duplicated(keys + ["epoch"], keep=False)
+    if dup.any():
+        clashes = df.loc[dup, keys].drop_duplicates().astype(str).agg("/".join, axis=1).tolist()
+        shown = ", ".join(clashes[:5]) + (f" and {len(clashes) - 5} more" if len(clashes) > 5 else "")
+        raise ValueError(
+            f"{len(clashes)} recording(s) have repeated epochs ({'/'.join(keys)}: {shown}). "
+            "Give each copy of a night its own `copy` value or subject ID."
+        )
+
+
 def _recording_starts(df: pd.DataFrame) -> np.ndarray:
-    """Compute per-row recording start index keyed by ``(cohort, subject)`` (or ``subject``)."""
-    if "subject" not in df.columns:
+    """Per-row start index of each run of rows that share the recording key columns."""
+    keys = recording_key_columns(df)
+    if not keys or len(df) == 0:
         return np.zeros(len(df), dtype=np.int64)
-    subj = df["subject"].astype(str).to_numpy()
-    if "cohort" in df.columns:
-        coh = df["cohort"].astype(str).to_numpy()
-        change = np.r_[True, (subj[1:] != subj[:-1]) | (coh[1:] != coh[:-1])]
-    else:
-        change = np.r_[True, subj[1:] != subj[:-1]]
+    change = np.zeros(len(df), dtype=bool)
+    change[0] = True
+    for c in keys:
+        v = df[c].astype(str).to_numpy()
+        change[1:] |= v[1:] != v[:-1]
     starts = np.flatnonzero(change)
     out = np.empty(len(df), dtype=np.int64)
     for a, b in zip(starts, np.r_[starts[1:], len(df)]):
@@ -86,16 +114,15 @@ def _recording_starts(df: pd.DataFrame) -> np.ndarray:
 
 
 def _sort_recordings(df: pd.DataFrame) -> pd.DataFrame:
-    """Preserve recording order while sorting epochs chronologically within each recording."""
-    if "epoch" not in df.columns or len(df) == 0:
+    """Gather each recording's rows in order of first appearance, epochs ascending within each."""
+    keys = recording_key_columns(df)
+    if not keys or len(df) == 0:
+        if "epoch" in df.columns:
+            df = df.sort_values("epoch", kind="mergesort")
         return df.reset_index(drop=True)
-    starts = _recording_starts(df)
-    bounds = np.r_[np.flatnonzero(np.r_[True, starts[1:] != starts[:-1]]), len(df)]
-    order = np.empty(len(df), dtype=np.int64)
-    for a, b in zip(bounds[:-1], bounds[1:]):
-        ep = df["epoch"].iloc[a:b].to_numpy()
-        order[a:b] = a + np.argsort(ep, kind="mergesort")
-    return df.iloc[order].reset_index(drop=True)
+    rec = df.groupby(keys, sort=False, dropna=False).ngroup().to_numpy()
+    ep = df["epoch"].to_numpy() if "epoch" in df.columns else np.zeros(len(df))
+    return df.iloc[np.lexsort((ep, rec))].reset_index(drop=True)
 
 
 def _extract_feature_matrix(df: pd.DataFrame, columns: list[str]) -> np.ndarray:
@@ -214,6 +241,7 @@ def train_xylem(
     leaked = [c for c in (label_col, person_col) if c in base_feature_names]
     if leaked:
         raise ValueError(f"feature columns include the label or person column: {leaked}")
+    check_unique_epochs(table)
     df = _sort_recordings(table)
     x_base = _extract_feature_matrix(df, base_feature_names)
     present_all = np.any(np.isfinite(x_base), axis=1)

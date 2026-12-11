@@ -395,3 +395,25 @@ def test_default_features_exclude_label_person_and_text():
     assert default_feature_names(df, "stage") == ["motion", "hr"]
     with pytest.raises(ValueError):
         train_xylem(df, ["motion", "stage"], tier="whoop_history", label_col="stage")
+
+
+def test_recordings_keyed_on_copy_and_repeated_epochs_rejected():
+    import pytest
+
+    from arcasleep_xylem.training import _recording_starts, _sort_recordings, check_unique_epochs
+
+    night = pd.DataFrame({"subject": ["a"] * 3, "epoch": [0, 1, 2]})
+    both = pd.concat([night, night], ignore_index=True)
+    with pytest.raises(ValueError):
+        check_unique_epochs(both)
+
+    tagged = both.assign(copy=[0, 0, 0, 1, 1, 1])
+    check_unique_epochs(tagged)
+    ordered = _sort_recordings(tagged)
+    assert list(ordered["copy"]) == [0, 0, 0, 1, 1, 1]
+    assert list(_recording_starts(ordered)) == [0, 0, 0, 3, 3, 3]
+
+    split = pd.DataFrame({"subject": ["a", "b", "a"], "epoch": [1, 0, 0]})
+    ordered = _sort_recordings(split)
+    assert list(ordered["subject"]) == ["a", "a", "b"]
+    assert list(ordered["epoch"]) == [0, 1, 0]
