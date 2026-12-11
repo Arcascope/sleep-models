@@ -3,6 +3,8 @@
 For a chain truncated after M members, the probabilities are
   boost:       softmax(nu * sum of the members' blended logits),
   independent: mean over members of softmax(member's blended logits).
+With a base model (test_logits/base.npz), boost adds the base's log-probabilities to the sum, and
+independent counts the base's probabilities as one more model in the mean.
 v0.3.0 F2 x1 (seed 0) and x3 (seeds 0-2) are scored by the v0.3.0 scoring (8 h windows every 120 epochs,
 taper-weighted probability average, seeds averaged).
 Decoding as v0.3.0: sleep when the summed sleep probability >= 0.5; stages divided by the fold's adult stage divisor.
@@ -110,20 +112,26 @@ def f2_probabilities(fold: int, data, seeds=(0, 1, 2)) -> dict:
 
 def chain_probabilities(chain: Path, names, n_members: int, arm: str, nu: float, fixed: dict) -> dict:
     """``(members, probabilities)`` after each chain length 1..n_members."""
+    # boost: acc sums logits (the base's log-probabilities, then nu * each member's logits);
+    # independent: acc sums probabilities (the base's, then each member's), averaged over n_avg models
     acc = {name: np.zeros((len(fixed[name][0]), 4)) for name in names}
+    n_avg = 0
     if (chain / "test_logits" / "base.npz").exists():
         with np.load(chain / "test_logits" / "base.npz") as z:
-            acc = {name: z[name].astype(np.float64) for name in names}
-        yield 0, {name: np.concatenate([softmax(acc[name], axis=1), np.zeros((len(acc[name]), 1))], axis=1)
+            base = {name: z[name].astype(np.float64) for name in names}
+        acc = {name: base[name] if arm == "boost" else softmax(base[name], axis=1) for name in names}
+        n_avg = 1
+        yield 0, {name: np.concatenate([softmax(base[name], axis=1), np.zeros((len(base[name]), 1))], axis=1)
                   for name in names}
     for m in range(n_members):
         with np.load(chain / "test_logits" / f"m{m:03d}.npz") as z:
             for name in names:
                 lg = z[name].astype(np.float64)
                 acc[name] += nu * lg if arm == "boost" else softmax(lg, axis=1)
+        n_avg += 1
         probs = {}
         for name in names:
-            P4 = softmax(acc[name], axis=1) if arm == "boost" else acc[name] / (m + 1)
+            P4 = softmax(acc[name], axis=1) if arm == "boost" else acc[name] / n_avg
             probs[name] = np.concatenate([P4, np.zeros((len(P4), 1))], axis=1)
         yield m + 1, probs
 
