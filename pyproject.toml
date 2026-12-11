@@ -41,7 +41,7 @@ unet = ["jax", "flax", "optax"]
 # Boosted trees for the watch: feature tables from raw cohorts, LightGBM training, export.
 tree = ["numpy", "scipy", "pandas", "pyarrow", "lightgbm", "scikit-learn", "safetensors", "arcasleep[prep]"]
 # Xylem: M_sw LightGBM wake gate -> 3-class Dilated Residual TCN -> inside-bout 3-class HMM.
-xylem = ["jax", "flax", "optax", "numpy", "scipy", "pandas", "pyarrow", "lightgbm", "safetensors"]
+xylem = ["jax", "flax", "optax", "numpy", "scipy", "pandas", "pyarrow", "lightgbm", "safetensors", "arcasleep[tree]"]
 # Local inference from published releases (safetensors bundles): `predict`
 # runs the bundle's spectrogram pipeline, so it needs pisces-lite's senpy NUFFT
 # with its JAX backend (CPU is fine; add a CUDA jax for a GPU). pisces-lite also

@@ -233,12 +233,14 @@ def train_xylem(
     if inputs_spec is None and tier in ("hr", "nohr"):
         try:
             from arcasleep_tree import enhanced_actigraphy, features
-
-            cand = enhanced_actigraphy.release_inputs(tier == "hr")
-            cand_names = set(features.feature_names(cand))
-            inputs_spec = cand if set(base_feature_names).issubset(cand_names) else {}
-        except ImportError:
-            inputs_spec = {}
+        except ModuleNotFoundError as exc:
+            raise ImportError(
+                f"tier {tier!r} needs arcasleep_tree for the raw-recording inputs_spec; "
+                "install arcasleep[xylem]"
+            ) from exc
+        cand = enhanced_actigraphy.release_inputs(tier == "hr")
+        cand_names = set(features.feature_names(cand))
+        inputs_spec = cand if set(base_feature_names).issubset(cand_names) else {}
 
     # Step 1: Out-of-person inner-fold M_sw predictions for leakage-free Stage-2 causal history.
     uniq_p = np.unique(persons[labeled])

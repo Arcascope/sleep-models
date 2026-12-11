@@ -35,12 +35,14 @@ def _xylem_train(args: argparse.Namespace) -> int:
         if args.tier in ("hr", "nohr"):
             try:
                 from arcasleep_tree import enhanced_actigraphy, features
-
-                cand = features.feature_names(enhanced_actigraphy.release_inputs(args.tier == "hr"))
-                if all(c in df.columns for c in cand):
-                    feature_names = cand
-            except ImportError:
-                pass
+            except ModuleNotFoundError as exc:
+                raise SystemExit(
+                    f"--tier {args.tier} without --features needs the tree feature list; "
+                    "install arcasleep[xylem]"
+                ) from exc
+            cand = features.feature_names(enhanced_actigraphy.release_inputs(args.tier == "hr"))
+            if all(c in df.columns for c in cand):
+                feature_names = cand
         if feature_names is None:
             feature_names = [c for c in df.columns if c not in meta_cols]
 
