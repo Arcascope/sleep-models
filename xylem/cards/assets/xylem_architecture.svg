@@ -1,0 +1,226 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1490" height="720" viewBox="0 0 1490 720">
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+</marker>
+</defs>
+<rect width="1490" height="720" fill="#ffffff"/>
+<text x="24.0" y="32.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="20" fill="#0f172a" font-weight="900" text-anchor="start">a</text>
+<text x="52.0" y="32.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="20" fill="#0f172a" font-weight="700" text-anchor="start">Xylem: sleep/wake trees, then a TCN that stages only the detected sleep</text>
+<text x="1466.0" y="32.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="15" fill="#475569" font-weight="400" text-anchor="end">HR tier: 254 trees + 340,233 TCN weights</text>
+<line x1="24" y1="42" x2="1466" y2="42" stroke="#e2e8f0" stroke-width="1.5"/>
+<rect x="24.0" y="114.0" width="150.0" height="262.0" rx="8" fill="#f1f5f9" stroke="#475569" stroke-width="1.5"/>
+<text x="99.0" y="186.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="14" fill="#475569" font-weight="700" text-anchor="middle">Input</text>
+<text x="99.0" y="201.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">per 30-s epoch</text>
+<text x="99.0" y="216.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">92 features (HR tier)</text>
+<text x="99.0" y="231.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">67 features (accel only)</text>
+<text x="99.0" y="246.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle"></text>
+<text x="99.0" y="261.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">jerk, band energy,</text>
+<text x="99.0" y="276.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">heart rate; windows</text>
+<text x="99.0" y="291.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">≤ 2 h back, ≤ 45 min</text>
+<text x="99.0" y="306.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">ahead</text>
+<text x="99.0" y="321.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle"></text>
+<text x="99.0" y="352.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#475569" font-weight="400" text-anchor="middle" font-style="italic">whole recording</text>
+<rect x="200.0" y="58.0" width="500.0" height="146.0" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="5 4"/>
+<text x="216.0" y="80.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="14" fill="#0f172a" font-weight="700" text-anchor="start">Stage 1: sleep or wake</text>
+<text x="684.0" y="80.0" font-family="'DejaVu Sans Mono', monospace" font-size="12" fill="#475569" font-weight="400" text-anchor="end">254 trees</text>
+<text x="216.0" y="98.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="start">seeds 0, 1, 2: 40, 84, 130 trees · ≤ 64 leaves each · 15,907 leaves</text>
+<rect x="221.0" y="111.0" width="190.0" height="72.0" rx="8" fill="#dcfce7" stroke="#15803d" stroke-width="1.0"/>
+<rect x="218.5" y="113.5" width="190.0" height="72.0" rx="8" fill="#dcfce7" stroke="#15803d" stroke-width="1.0"/>
+<rect x="216.0" y="116.0" width="190.0" height="72.0" rx="8" fill="#dcfce7" stroke="#15803d" stroke-width="1.5"/>
+<text x="311.0" y="142.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#15803d" font-weight="700" text-anchor="middle">Sleep/wake trees</text>
+<text x="311.0" y="157.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">LightGBM, 3 seeds</text>
+<text x="311.0" y="172.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">mean → p_sleep</text>
+<rect x="440.0" y="112.0" width="244.0" height="80.0" rx="8" fill="#ccfbf1" stroke="#0f766e" stroke-width="1.5"/>
+<text x="562.0" y="135.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#0f766e" font-weight="700" text-anchor="middle">Hysteresis gate</text>
+<text x="562.0" y="150.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">opens when p_sleep ≥ 0.75</text>
+<text x="562.0" y="165.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">stays open while p_sleep ≥ 0.50</text>
+<text x="562.0" y="180.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">bouts ≥ 15 min; gaps ≤ 2 min bridged</text>
+<path d="M411.0,152.0 H440.0" fill="none" stroke="#475569" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M174.0,152.0 H216.0" fill="none" stroke="#475569" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="730.0" y="108.0" width="200.0" height="88.0" rx="8" fill="#ffffff" stroke="#0f172a" stroke-width="1.5"/>
+<text x="830.0" y="128.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#0f172a" font-weight="700" text-anchor="middle">Stage-1 calls</text>
+<text x="830.0" y="143.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">p_sleep and sleep mask;</text>
+<text x="830.0" y="158.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">history, earlier epochs only:</text>
+<text x="830.0" y="173.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">sleep in last 8 h and 2 h,</text>
+<text x="830.0" y="188.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">sleep debt, wake streak</text>
+<path d="M684.0,152.0 H730.0" fill="none" stroke="#475569" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="200.0" y="230.0" width="752.0" height="190.0" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="5 4"/>
+<text x="216.0" y="252.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="14" fill="#0f172a" font-weight="700" text-anchor="start">Stage 2: TCN × 3 seeds</text>
+<text x="936.0" y="252.0" font-family="'DejaVu Sans Mono', monospace" font-size="12" fill="#475569" font-weight="400" text-anchor="end">113,411 weights each</text>
+<text x="216.0" y="408.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="start">input 6,400 · blocks 8 × 13,088 · readout 2,307 · light, deep, REM given sleep</text>
+<rect x="216.0" y="288.0" width="120.0" height="84.0" rx="8" fill="#ccfbf1" stroke="#0f766e" stroke-width="1.5"/>
+<text x="276.0" y="313.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#0f766e" font-weight="700" text-anchor="middle">Concat</text>
+<text x="276.0" y="328.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">92 features</text>
+<text x="276.0" y="343.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">+ 5 from Stage 1</text>
+<text x="276.0" y="358.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">= 97</text>
+<rect x="366.0" y="302.0" width="120.0" height="56.0" rx="8" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="426.0" y="327.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#1d4ed8" font-weight="700" text-anchor="middle">Input layer</text>
+<text x="426.0" y="342.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">97 → 64</text>
+<rect x="533.5" y="272.5" width="236.0" height="80.0" rx="8" fill="#ede9fe" stroke="#6d28d9" stroke-width="1.0"/>
+<rect x="531.0" y="275.0" width="236.0" height="80.0" rx="8" fill="#ede9fe" stroke="#6d28d9" stroke-width="1.0"/>
+<rect x="528.5" y="277.5" width="236.0" height="80.0" rx="8" fill="#ede9fe" stroke="#6d28d9" stroke-width="1.0"/>
+<rect x="526.0" y="280.0" width="236.0" height="80.0" rx="8" fill="#ede9fe" stroke="#6d28d9" stroke-width="1.0"/>
+<rect x="523.5" y="282.5" width="236.0" height="80.0" rx="8" fill="#ede9fe" stroke="#6d28d9" stroke-width="1.0"/>
+<rect x="521.0" y="285.0" width="236.0" height="80.0" rx="8" fill="#ede9fe" stroke="#6d28d9" stroke-width="1.0"/>
+<rect x="518.5" y="287.5" width="236.0" height="80.0" rx="8" fill="#ede9fe" stroke="#6d28d9" stroke-width="1.0"/>
+<rect x="516.0" y="290.0" width="236.0" height="80.0" rx="8" fill="#ede9fe" stroke="#6d28d9" stroke-width="1.5"/>
+<text x="634.0" y="310.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#6d28d9" font-weight="700" text-anchor="middle">Dilated block × 8</text>
+<text x="634.0" y="326.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">kernel 7 · dilation 1, 2, 4 … 128</text>
+<circle cx="562.0" cy="348" r="2" fill="#6d28d9"/>
+<circle cx="568.0" cy="348" r="2" fill="#e2e8f0"/>
+<circle cx="574.0" cy="348" r="2" fill="#e2e8f0"/>
+<circle cx="580.0" cy="348" r="2" fill="#e2e8f0"/>
+<circle cx="586.0" cy="348" r="2" fill="#6d28d9"/>
+<circle cx="592.0" cy="348" r="2" fill="#e2e8f0"/>
+<circle cx="598.0" cy="348" r="2" fill="#e2e8f0"/>
+<circle cx="604.0" cy="348" r="2" fill="#e2e8f0"/>
+<circle cx="610.0" cy="348" r="2" fill="#6d28d9"/>
+<circle cx="616.0" cy="348" r="2" fill="#e2e8f0"/>
+<circle cx="622.0" cy="348" r="2" fill="#e2e8f0"/>
+<circle cx="628.0" cy="348" r="2" fill="#e2e8f0"/>
+<circle cx="634.0" cy="348" r="2" fill="#6d28d9"/>
+<circle cx="640.0" cy="348" r="2" fill="#e2e8f0"/>
+<circle cx="646.0" cy="348" r="2" fill="#e2e8f0"/>
+<circle cx="652.0" cy="348" r="2" fill="#e2e8f0"/>
+<circle cx="658.0" cy="348" r="2" fill="#6d28d9"/>
+<circle cx="664.0" cy="348" r="2" fill="#e2e8f0"/>
+<circle cx="670.0" cy="348" r="2" fill="#e2e8f0"/>
+<circle cx="676.0" cy="348" r="2" fill="#e2e8f0"/>
+<circle cx="682.0" cy="348" r="2" fill="#6d28d9"/>
+<circle cx="688.0" cy="348" r="2" fill="#e2e8f0"/>
+<circle cx="694.0" cy="348" r="2" fill="#e2e8f0"/>
+<circle cx="700.0" cy="348" r="2" fill="#e2e8f0"/>
+<circle cx="706.0" cy="348" r="2" fill="#6d28d9"/>
+<circle cx="634.0" cy="348" r="3.5" fill="none" stroke="#0f172a" stroke-width="1.2"/>
+<rect x="782.0" y="302.0" width="130.0" height="56.0" rx="8" fill="#ffedd5" stroke="#c2410c" stroke-width="1.5"/>
+<text x="847.0" y="327.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#c2410c" font-weight="700" text-anchor="middle">Readout</text>
+<text x="847.0" y="342.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">64 → 32 → 3</text>
+<path d="M174.0,330.0 H216.0" fill="none" stroke="#475569" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M336.0,330.0 H366.0" fill="none" stroke="#475569" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M486.0,330.0 H516.0" fill="none" stroke="#475569" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M769.5,330.0 H782.0" fill="none" stroke="#475569" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M830.0,196.0 C830.0,242.0 300.0,242.0 300.0,288.0" fill="none" stroke="#475569" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="982.0" y="308.0" width="100.0" height="44.0" rx="8" fill="#ffffff" stroke="#0f172a" stroke-width="1.2"/>
+<text x="1032.0" y="327.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#0f172a" font-weight="400" text-anchor="middle">mean of</text>
+<text x="1032.0" y="343.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#475569" font-weight="400" text-anchor="middle">3 seeds</text>
+<path d="M912.0,330.0 H982.0" fill="none" stroke="#475569" stroke-width="1.2" marker-end="url(#arrow)"/>
+<text x="1032.0" y="296.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">P(stage | sleep)</text>
+<rect x="1122.0" y="150.0" width="180.0" height="180.0" rx="8" fill="#fce7f3" stroke="#be185d" stroke-width="1.5"/>
+<text x="1212.0" y="202.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="13" fill="#be185d" font-weight="700" text-anchor="middle">Stage 3: HMM</text>
+<text x="1212.0" y="217.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">Viterbi path over light,</text>
+<text x="1212.0" y="232.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">deep and REM, inside</text>
+<text x="1212.0" y="247.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">each sleep bout only;</text>
+<text x="1212.0" y="262.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">wake stays wake</text>
+<text x="1212.0" y="277.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle"></text>
+<text x="1212.0" y="292.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">+ adult stage offsets</text>
+<path d="M930.0,152.0 C1026.0,152.0 1026.0,190.0 1122.0,190.0" fill="none" stroke="#475569" stroke-width="1.2" marker-end="url(#arrow)"/>
+<text x="1026.0" y="140.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">sleep mask</text>
+<path d="M1082.0,330.0 C1102.0,330.0 1102.0,290.0 1122.0,290.0" fill="none" stroke="#475569" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M1302.0,240.0 H1342.0" fill="none" stroke="#475569" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="1342.0" y="184.0" width="112.0" height="96.0" rx="8" fill="#ffffff" stroke="#0f172a" stroke-width="1.2"/>
+<text x="1398.0" y="200.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">per epoch</text>
+<rect x="1354" y="210" width="10" height="10" rx="2" fill="#f5a623"/>
+<text x="1370.0" y="219.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#0f172a" font-weight="400" text-anchor="start">wake</text>
+<rect x="1354" y="226" width="10" height="10" rx="2" fill="#5b8def"/>
+<text x="1370.0" y="235.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#0f172a" font-weight="400" text-anchor="start">light</text>
+<rect x="1354" y="242" width="10" height="10" rx="2" fill="#2e3a8c"/>
+<text x="1370.0" y="251.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#0f172a" font-weight="400" text-anchor="start">deep</text>
+<rect x="1354" y="258" width="10" height="10" rx="2" fill="#2bc4d6"/>
+<text x="1370.0" y="267.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#0f172a" font-weight="400" text-anchor="start">REM</text>
+<text x="24.0" y="448.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#475569" font-weight="400" text-anchor="start">Weights to scale: the HR tier's three TCN seeds, 340,233 weights</text>
+<rect x="24.0" y="456.0" width="27.1" height="18.0" rx="2" fill="#dbeafe" stroke="#1d4ed8" stroke-width="0.8"/>
+<rect x="51.1" y="456.0" width="55.5" height="18.0" rx="2" fill="#ede9fe" stroke="#6d28d9" stroke-width="0.8"/>
+<text x="78.9" y="469.5" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#6d28d9" font-weight="400" text-anchor="middle">seed 0</text>
+<rect x="106.6" y="456.0" width="55.5" height="18.0" rx="2" fill="#ede9fe" stroke="#6d28d9" stroke-width="0.8"/>
+<rect x="162.1" y="456.0" width="55.5" height="18.0" rx="2" fill="#ede9fe" stroke="#6d28d9" stroke-width="0.8"/>
+<rect x="217.5" y="456.0" width="55.5" height="18.0" rx="2" fill="#ede9fe" stroke="#6d28d9" stroke-width="0.8"/>
+<rect x="273.0" y="456.0" width="55.5" height="18.0" rx="2" fill="#ede9fe" stroke="#6d28d9" stroke-width="0.8"/>
+<rect x="328.5" y="456.0" width="55.5" height="18.0" rx="2" fill="#ede9fe" stroke="#6d28d9" stroke-width="0.8"/>
+<rect x="383.9" y="456.0" width="55.5" height="18.0" rx="2" fill="#ede9fe" stroke="#6d28d9" stroke-width="0.8"/>
+<rect x="439.4" y="456.0" width="55.5" height="18.0" rx="2" fill="#ede9fe" stroke="#6d28d9" stroke-width="0.8"/>
+<rect x="494.9" y="456.0" width="9.8" height="18.0" rx="2" fill="#ffedd5" stroke="#c2410c" stroke-width="0.8"/>
+<rect x="504.7" y="456.0" width="27.1" height="18.0" rx="2" fill="#dbeafe" stroke="#1d4ed8" stroke-width="0.8"/>
+<rect x="531.8" y="456.0" width="55.5" height="18.0" rx="2" fill="#ede9fe" stroke="#6d28d9" stroke-width="0.8"/>
+<text x="559.5" y="469.5" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#6d28d9" font-weight="400" text-anchor="middle">seed 1</text>
+<rect x="587.3" y="456.0" width="55.5" height="18.0" rx="2" fill="#ede9fe" stroke="#6d28d9" stroke-width="0.8"/>
+<rect x="642.7" y="456.0" width="55.5" height="18.0" rx="2" fill="#ede9fe" stroke="#6d28d9" stroke-width="0.8"/>
+<rect x="698.2" y="456.0" width="55.5" height="18.0" rx="2" fill="#ede9fe" stroke="#6d28d9" stroke-width="0.8"/>
+<rect x="753.7" y="456.0" width="55.5" height="18.0" rx="2" fill="#ede9fe" stroke="#6d28d9" stroke-width="0.8"/>
+<rect x="809.1" y="456.0" width="55.5" height="18.0" rx="2" fill="#ede9fe" stroke="#6d28d9" stroke-width="0.8"/>
+<rect x="864.6" y="456.0" width="55.5" height="18.0" rx="2" fill="#ede9fe" stroke="#6d28d9" stroke-width="0.8"/>
+<rect x="920.1" y="456.0" width="55.5" height="18.0" rx="2" fill="#ede9fe" stroke="#6d28d9" stroke-width="0.8"/>
+<rect x="975.6" y="456.0" width="9.8" height="18.0" rx="2" fill="#ffedd5" stroke="#c2410c" stroke-width="0.8"/>
+<rect x="985.3" y="456.0" width="27.1" height="18.0" rx="2" fill="#dbeafe" stroke="#1d4ed8" stroke-width="0.8"/>
+<rect x="1012.5" y="456.0" width="55.5" height="18.0" rx="2" fill="#ede9fe" stroke="#6d28d9" stroke-width="0.8"/>
+<text x="1040.2" y="469.5" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#6d28d9" font-weight="400" text-anchor="middle">seed 2</text>
+<rect x="1067.9" y="456.0" width="55.5" height="18.0" rx="2" fill="#ede9fe" stroke="#6d28d9" stroke-width="0.8"/>
+<rect x="1123.4" y="456.0" width="55.5" height="18.0" rx="2" fill="#ede9fe" stroke="#6d28d9" stroke-width="0.8"/>
+<rect x="1178.9" y="456.0" width="55.5" height="18.0" rx="2" fill="#ede9fe" stroke="#6d28d9" stroke-width="0.8"/>
+<rect x="1234.3" y="456.0" width="55.5" height="18.0" rx="2" fill="#ede9fe" stroke="#6d28d9" stroke-width="0.8"/>
+<rect x="1289.8" y="456.0" width="55.5" height="18.0" rx="2" fill="#ede9fe" stroke="#6d28d9" stroke-width="0.8"/>
+<rect x="1345.3" y="456.0" width="55.5" height="18.0" rx="2" fill="#ede9fe" stroke="#6d28d9" stroke-width="0.8"/>
+<rect x="1400.8" y="456.0" width="55.5" height="18.0" rx="2" fill="#ede9fe" stroke="#6d28d9" stroke-width="0.8"/>
+<rect x="1456.2" y="456.0" width="9.8" height="18.0" rx="2" fill="#ffedd5" stroke="#c2410c" stroke-width="0.8"/>
+<text x="24.0" y="498.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#475569" font-weight="400" text-anchor="start">Trees are not counted as weights. Dots: the 7 epochs one block reads at dilation 4 (ringed: the epoch itself); dilations double from 1 to 128, so each TCN output</text>
+<text x="24.0" y="516.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#475569" font-weight="400" text-anchor="start">sees 1,531 epochs (12.8 h) centred on its epoch. Stacked cards: one per seed or block. p_wake = 1 − p_sleep; epochs with no data are called wake.</text>
+<text x="24.0" y="566.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="20" fill="#0f172a" font-weight="900" text-anchor="start">b</text>
+<text x="52.0" y="566.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="20" fill="#0f172a" font-weight="700" text-anchor="start">The two tiers in the release</text>
+<line x1="24" y1="576" x2="1466" y2="576" stroke="#e2e8f0" stroke-width="1.5"/>
+<text x="24.0" y="602.0" font-family="'DejaVu Sans Mono', monospace" font-size="16" fill="#0f172a" font-weight="700" text-anchor="start">hr/</text>
+<text x="94.0" y="602.0" font-family="'DejaVu Sans Mono', monospace" font-size="13" fill="#475569" font-weight="400" text-anchor="start">3.0 MB · 254 trees · 340,233 TCN weights</text>
+<rect x="24.0" y="624.0" width="120.0" height="44.0" rx="8" fill="#f1f5f9" stroke="#475569" stroke-width="1.5"/>
+<text x="84.0" y="643.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#475569" font-weight="700" text-anchor="middle">accel + HR</text>
+<text x="84.0" y="658.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">92 features</text>
+<rect x="170.0" y="624.0" width="120.0" height="44.0" rx="8" fill="#dcfce7" stroke="#15803d" stroke-width="1.5"/>
+<text x="230.0" y="643.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#15803d" font-weight="700" text-anchor="middle">Stage 1</text>
+<text x="230.0" y="658.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">trees × 3</text>
+<path d="M144.0,646.0 H170.0" fill="none" stroke="#475569" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="316.0" y="624.0" width="120.0" height="44.0" rx="8" fill="#ede9fe" stroke="#6d28d9" stroke-width="1.5"/>
+<text x="376.0" y="643.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#6d28d9" font-weight="700" text-anchor="middle">Stage 2</text>
+<text x="376.0" y="658.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">TCN × 3</text>
+<path d="M290.0,646.0 H316.0" fill="none" stroke="#475569" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="462.0" y="624.0" width="120.0" height="44.0" rx="8" fill="#fce7f3" stroke="#be185d" stroke-width="1.5"/>
+<text x="522.0" y="643.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#be185d" font-weight="700" text-anchor="middle">Stage 3</text>
+<text x="522.0" y="658.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">HMM</text>
+<path d="M436.0,646.0 H462.0" fill="none" stroke="#475569" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M582.0,646.0 H612.0" fill="none" stroke="#475569" stroke-width="1.2" marker-end="url(#arrow)"/>
+<text x="622.0" y="614.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="start">per epoch</text>
+<rect x="622" y="624" width="10" height="10" rx="2" fill="#f5a623"/>
+<text x="638.0" y="633.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#0f172a" font-weight="400" text-anchor="start">wake</text>
+<rect x="622" y="640" width="10" height="10" rx="2" fill="#5b8def"/>
+<text x="638.0" y="649.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#0f172a" font-weight="400" text-anchor="start">light</text>
+<rect x="622" y="656" width="10" height="10" rx="2" fill="#2e3a8c"/>
+<text x="638.0" y="665.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#0f172a" font-weight="400" text-anchor="start">deep</text>
+<rect x="622" y="672" width="10" height="10" rx="2" fill="#2bc4d6"/>
+<text x="638.0" y="681.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#0f172a" font-weight="400" text-anchor="start">REM</text>
+<text x="764.0" y="602.0" font-family="'DejaVu Sans Mono', monospace" font-size="16" fill="#0f172a" font-weight="700" text-anchor="start">nohr/</text>
+<text x="834.0" y="602.0" font-family="'DejaVu Sans Mono', monospace" font-size="13" fill="#475569" font-weight="400" text-anchor="start">2.9 MB · 236 trees · 335,433 TCN weights</text>
+<rect x="764.0" y="624.0" width="120.0" height="44.0" rx="8" fill="#f1f5f9" stroke="#475569" stroke-width="1.5"/>
+<text x="824.0" y="643.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#475569" font-weight="700" text-anchor="middle">accel only</text>
+<text x="824.0" y="658.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">67 features</text>
+<rect x="910.0" y="624.0" width="120.0" height="44.0" rx="8" fill="#dcfce7" stroke="#15803d" stroke-width="1.5"/>
+<text x="970.0" y="643.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#15803d" font-weight="700" text-anchor="middle">Stage 1</text>
+<text x="970.0" y="658.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">trees × 3</text>
+<path d="M884.0,646.0 H910.0" fill="none" stroke="#475569" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="1056.0" y="624.0" width="120.0" height="44.0" rx="8" fill="#ede9fe" stroke="#6d28d9" stroke-width="1.5"/>
+<text x="1116.0" y="643.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#6d28d9" font-weight="700" text-anchor="middle">Stage 2</text>
+<text x="1116.0" y="658.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">TCN × 3</text>
+<path d="M1030.0,646.0 H1056.0" fill="none" stroke="#475569" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="1202.0" y="624.0" width="120.0" height="44.0" rx="8" fill="#fce7f3" stroke="#be185d" stroke-width="1.5"/>
+<text x="1262.0" y="643.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#be185d" font-weight="700" text-anchor="middle">Stage 3</text>
+<text x="1262.0" y="658.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="middle">HMM</text>
+<path d="M1176.0,646.0 H1202.0" fill="none" stroke="#475569" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M1322.0,646.0 H1352.0" fill="none" stroke="#475569" stroke-width="1.2" marker-end="url(#arrow)"/>
+<text x="1362.0" y="614.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="11" fill="#475569" font-weight="400" text-anchor="start">per epoch</text>
+<rect x="1362" y="624" width="10" height="10" rx="2" fill="#f5a623"/>
+<text x="1378.0" y="633.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#0f172a" font-weight="400" text-anchor="start">wake</text>
+<rect x="1362" y="640" width="10" height="10" rx="2" fill="#5b8def"/>
+<text x="1378.0" y="649.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#0f172a" font-weight="400" text-anchor="start">light</text>
+<rect x="1362" y="656" width="10" height="10" rx="2" fill="#2e3a8c"/>
+<text x="1378.0" y="665.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#0f172a" font-weight="400" text-anchor="start">deep</text>
+<rect x="1362" y="672" width="10" height="10" rx="2" fill="#2bc4d6"/>
+<text x="1378.0" y="681.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#0f172a" font-weight="400" text-anchor="start">REM</text>
+<line x1="740" y1="590" x2="740" y2="690" stroke="#e2e8f0" stroke-width="1.5"/>
+<text x="24.0" y="708.0" font-family="Lato, 'Liberation Sans', Arial, sans-serif" font-size="12" fill="#475569" font-weight="400" text-anchor="start">Both tiers use the same gate settings, TCN shape and HMM transitions; the features, the fitted trees and weights, and the stage offsets differ.</text>
+</svg>
