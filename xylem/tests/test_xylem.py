@@ -374,3 +374,24 @@ def test_pr53_review_regressions(tmp_path: Path):
     assert len(pred_nohr) == len(tdf)
     with pytest.raises(ValueError, match="inputs_spec"):
         predict_recording(b, acc10[:100])
+
+
+def test_default_features_exclude_label_person_and_text():
+    import pytest
+
+    from arcasleep_xylem.cli import default_feature_names
+
+    df = pd.DataFrame(
+        {
+            "subject": ["a", "a"],
+            "person": ["p", "p"],
+            "epoch": [0, 1],
+            "stage": [0, 1],
+            "dataset": ["x", "x"],
+            "motion": [0.1, 0.2],
+            "hr": [60.0, 61.0],
+        }
+    )
+    assert default_feature_names(df, "stage") == ["motion", "hr"]
+    with pytest.raises(ValueError):
+        train_xylem(df, ["motion", "stage"], tier="whoop_history", label_col="stage")

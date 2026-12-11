@@ -211,6 +211,9 @@ def train_xylem(
 ) -> XylemBundle:
     """Train a complete XylemBundle from a labeled CIRQA-style feature table."""
     cfg = cfg or TrainConfig()
+    leaked = [c for c in (label_col, person_col) if c in base_feature_names]
+    if leaked:
+        raise ValueError(f"feature columns include the label or person column: {leaked}")
     df = _sort_recordings(table)
     x_base = _extract_feature_matrix(df, base_feature_names)
     present_all = np.any(np.isfinite(x_base), axis=1)

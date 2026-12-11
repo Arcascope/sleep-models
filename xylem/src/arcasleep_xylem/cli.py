@@ -7,16 +7,8 @@ from pathlib import Path
 
 from arcasleep_xylem import FAMILY_NAME
 
-
-def _xylem_train(args: argparse.Namespace) -> int:
-    import pandas as pd
-
-    from arcasleep_xylem.gate import GateConfig
-    from arcasleep_xylem.training import TrainConfig, train_xylem
-
-    parts = [pd.read_parquet(t) if str(t).endswith(".parquet") else pd.read_csv(t) for t in args.table]
-    df = pd.concat(parts, ignore_index=True)
-    meta_cols = {
+META_COLS = frozenset(
+    {
         "cohort",
         "subject",
         "person",
@@ -28,6 +20,29 @@ def _xylem_train(args: argparse.Namespace) -> int:
         "in_psg",
         "copy",
     }
+)
+
+
+def default_feature_names(df, label_col: str, person_col: str = "person") -> list[str]:
+    """Numeric columns other than the meta columns, the label and the person ID."""
+    from pandas.api.types import is_bool_dtype, is_numeric_dtype
+
+    excluded = META_COLS | {label_col, person_col}
+    return [
+        c
+        for c in df.columns
+        if c not in excluded and is_numeric_dtype(df[c]) and not is_bool_dtype(df[c])
+    ]
+
+
+def _xylem_train(args: argparse.Namespace) -> int:
+    import pandas as pd
+
+    from arcasleep_xylem.gate import GateConfig
+    from arcasleep_xylem.training import TrainConfig, train_xylem
+
+    parts = [pd.read_parquet(t) if str(t).endswith(".parquet") else pd.read_csv(t) for t in args.table]
+    df = pd.concat(parts, ignore_index=True)
     if args.features:
         feature_names = [c.strip() for c in args.features.split(",") if c.strip()]
     else:
@@ -44,7 +59,8 @@ def _xylem_train(args: argparse.Namespace) -> int:
             if all(c in df.columns for c in cand):
                 feature_names = cand
         if feature_names is None:
-            feature_names = [c for c in df.columns if c not in meta_cols]
+            feature_names = default_feature_names(df, args.label_col)
+            print(f"training on {len(feature_names)} columns: {', '.join(feature_names)}")
 
     seeds = tuple(int(s) for s in args.seeds.split(",") if s.strip())
     cfg = TrainConfig(
@@ -260,7 +276,13 @@ def add_xylem_commands(commands: argparse._SubParsersAction) -> None:
     tr.add_argument("table", nargs="+", help="one or more labeled feature tables (.parquet or .csv)")
     tr.add_argument("-o", "--output", required=True, help="output bundle directory")
     tr.add_argument("--tier", default="hr", choices=("hr", "nohr", "whoop_history"))
-    tr.add_argument("--features", help="comma-separated base feature columns (default: all non-meta cols)")
+    tr.add_argument(
+        "--features",
+        help=(
+            "comma-separated base feature columns (default for hr/nohr: the tree release features "
+            "when all are present; otherwise every numeric column except meta, label and person)"
+        ),
+    )
     tr.add_argument("--label-col", default="y4")
     tr.add_argument("--seeds", default="0,1,2")
     tr.add_argument("--window-epochs", type=int, default=960)
