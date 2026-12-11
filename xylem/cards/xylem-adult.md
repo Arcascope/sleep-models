@@ -13,7 +13,7 @@ tags:
 
 # Arcascope/arcasleep-xylem-adult · 0.1.0
 
-**Wake-gated 4-stage sleep staging from wrist accelerometer (and optional heart rate): tree-grade all-day sleep/wake with neural 4-stage accuracy.**
+**Wake-gated 4-stage sleep staging from wrist accelerometer (and optional heart rate): all-day sleep/wake with flagship 4-stage accuracy.**
 
 | | |
 |:---|:---|
@@ -21,9 +21,12 @@ tags:
 | **For** | Adults |
 | **Input** | Timestamped wrist accelerometer (x, y, z in g); optional heart rate (bpm) |
 | **Tiers included** | `hr/` (92 features, accel + HR; 3.0 MB) and `nohr/` (67 features, accel-only; 2.9 MB) |
-| **Wearanize+, held out (S1)** | **HR:** 4-stage κ **0.530**, sleep/wake κ **0.642** (vs Tree HR 0.447 / 0.601; BiDoze v0.3.0 held out 0.400 / 0.614; human S2 vs S1 0.732 / 0.602). **Accel-only:** 4-stage κ **0.460**, sleep/wake κ **0.643** |
-| **SleepAccel, held out (cont.)** | **HR:** 4-stage κ **0.525** (0.537 lights-out), sleep/wake κ **0.566** (vs Tree HR 0.457 / 0.578; BiDoze v0.3.0 held out 0.437 / 0.595). **Accel-only:** 4-stage κ **0.397**, sleep/wake κ **0.577** |
-| **Cost** | ~3.0 MB per tier (3 LightGBM `M_sw` boosters + 340k TCN weights across 3 seeds); runs on CPU in < 1 s per night with no spectrogram |
+| **Wearanize+, held out (S1)** | **HR:** 4-stage κ **0.530**, sleep/wake κ **0.642** |
+| | **Accel-only:** 4-stage κ **0.460**, sleep/wake κ **0.643** |
+| | (human S2 vs S1 0.732 / 0.602). |
+| **SleepAccel, held out (cont.)** | **HR:** 4-stage κ **0.525** (0.537 lights-out) sleep/wake κ **0.566** |
+| | **Accel-only:** 4-stage κ **0.397**, sleep/wake κ **0.577** |
+| **Size** | ~3.0 MB per tier (3 LightGBM `M_sw` boosters + 340k TCN weights across 3 seeds); runs on CPU in < 1 s per night with no spectrogram |
 | **License** | MIT |
 
 ## Why choose Xylem
