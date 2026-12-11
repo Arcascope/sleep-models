@@ -113,6 +113,23 @@ Every held-out model was trained without any SleepAccel night (Weaver, Wearanize
 - Note on continuous vs. lights-out SleepAccel: Xylem's Stage-1 hysteresis gate (`tau_enter = 0.75`, `tau_stay = 0.50`) is tuned for continuous multi-hour / 24-hour wear. On continuous recordings with real pre-sleep wake, Xylem's sleep/wake κ matches Tree (**0.577** accel-only, **0.566** HR vs **0.578** Tree) while gaining **+0.066 to +0.068** in 4-stage κ.
 - On the exact 28-night BiDoze subset of SleepAccel, Xylem HR (continuous) scores 4-stage κ **0.523** [0.477, 0.565] and sleep/wake κ **0.552** [0.477, 0.625]; Xylem Accel-only (continuous) scores 4-stage κ **0.390** [0.341, 0.439] and sleep/wake κ **0.574** [0.498, 0.647].
 
+### Balanced accuracy and per-stage recall (held out)
+
+Per-night mean 2-class (sleep/wake) and 4-class (wake / light / deep / REM) balanced accuracy with 95% participant-bootstrap intervals:
+
+| Cohort | Tier | Recording | Reference | 2-class balanced acc. | 4-class balanced acc. | Per-stage recall (W / L / D / R) |
+|:---|:---|:---|:---|---:|---:|---:|
+| **Wearanize+ (n = 90)** | **Xylem HR** | Continuous | Scorer 1 | **87.1%** [85.2, 88.8] | **70.6%** [68.5, 72.8] | 78.9 / 69.4 / 74.7 / 59.8% |
+| **Wearanize+ (n = 90)** | **Xylem HR** | Lights out | Scorer 1 | **87.1%** [85.2, 88.8] | **70.6%** [68.5, 72.7] | 78.9 / 70.3 / 73.8 / 59.5% |
+| **Wearanize+ (n = 90)** | **Xylem Accel-only** | Continuous | Scorer 1 | **87.9%** [86.2, 89.5] | **67.9%** [65.8, 69.8] | 81.0 / 59.5 / 73.5 / 57.4% |
+| **Wearanize+ (n = 90)** | **Xylem Accel-only** | Lights out | Scorer 1 | **87.9%** [86.2, 89.4] | **67.9%** [65.9, 69.8] | 80.9 / 59.6 / 73.1 / 57.8% |
+| **Wearanize+ (n = 90)** | **Xylem HR** | Continuous | Scorer 2 | **76.6%** [74.7, 78.5] | **66.1%** [63.9, 68.1] | 55.6 / 69.4 / 79.0 / 60.7% |
+| **Wearanize+ (n = 90)** | **Xylem Accel-only** | Continuous | Scorer 2 | **77.4%** [75.6, 79.3] | **63.0%** [60.8, 65.0] | 57.6 / 59.7 / 78.1 / 57.1% |
+| **SleepAccel (n = 30)** | **Xylem HR** | Continuous | PSG | **75.9%** [71.6, 80.1] | **70.6%** [67.2, 73.6] | 53.0 / 65.1 / 91.7 / 74.1% |
+| **SleepAccel (n = 30)** | **Xylem HR** | Lights out | PSG | **72.8%** [68.5, 77.2] | **69.7%** [66.2, 73.0] | 46.5 / 69.0 / 90.1 / 75.3% |
+| **SleepAccel (n = 30)** | **Xylem Accel-only** | Continuous | PSG | **76.8%** [72.3, 81.1] | **62.6%** [58.4, 66.9] | 54.9 / 59.1 / 84.7 / 52.5% |
+| **SleepAccel (n = 30)** | **Xylem Accel-only** | Lights out | PSG | **75.6%** [71.0, 80.1] | **62.4%** [58.1, 66.8] | 52.6 / 59.8 / 86.0 / 52.8% |
+
 ### All-day 24-hour sleep/wake (unseen SENSE 24h PSG, n = 13)
 
 On 13 unseen 24-hour ambulatory PSG recordings (SENSE, accelerometer-only), Xylem's wake-gated architecture cuts daytime false sleep compared with both Tree and neural baselines:
