@@ -1221,6 +1221,14 @@ def build_parser() -> argparse.ArgumentParser:
     for family in family_names():
         _add_family_commands(commands, family)
     _add_tree_commands(commands)
+    try:
+        from arcasleep_xylem.cli import add_xylem_commands
+    except ModuleNotFoundError as exc:
+        # Images and PYTHONPATH setups without xylem/src keep every other command.
+        if exc.name != "arcasleep_xylem":
+            raise
+    else:
+        add_xylem_commands(commands)
 
     process = commands.add_parser(
         "process", help="build the feature cache one dataset directory at a time"

@@ -410,9 +410,17 @@ class Predictor:
         if window_step is not None:
             if not self.context_epochs:
                 raise ValueError("window_step needs a model with a fixed context window")
-            blended = overlapping_window_probabilities(
-                self.model.infer, inputs, n_epochs, L, window_step, model_fpe
-            )
+            if hasattr(self.model, "blended_probabilities"):
+                # Each chain's logits are blended over windows before its softmax.
+                blended = self.model.blended_probabilities(
+                    overlapping_window_logits(
+                        self.model.window_logits, inputs, n_epochs, L, window_step, model_fpe
+                    )
+                )
+            else:
+                blended = overlapping_window_probabilities(
+                    self.model.infer, inputs, n_epochs, L, window_step, model_fpe
+                )
             probabilities, gap_head = _stage_and_gap_from_probabilities(blended, n_stages)
         else:
             chunks = [

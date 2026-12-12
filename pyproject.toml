@@ -40,6 +40,8 @@ bidoze = ["jax", "flax", "optax"]
 unet = ["jax", "flax", "optax"]
 # Boosted trees for the watch: feature tables from raw cohorts, LightGBM training, export.
 tree = ["numpy", "scipy", "pandas", "pyarrow", "lightgbm", "scikit-learn", "safetensors", "arcasleep[prep]"]
+# Xylem: M_sw LightGBM wake gate -> 3-class Dilated Residual TCN -> inside-bout 3-class HMM.
+xylem = ["jax", "flax", "optax", "numpy", "scipy", "pandas", "pyarrow", "lightgbm", "safetensors", "arcasleep[tree]"]
 # Local inference from published releases (safetensors bundles): `predict`
 # runs the bundle's spectrogram pipeline, so it needs pisces-lite's senpy NUFFT
 # with its JAX backend (CPU is fine; add a CUDA jax for a GPU). pisces-lite also
@@ -68,7 +70,7 @@ preview = ["markdown-it-py>=3"]
 # Shell tab completion of commands, model families and options.
 completion = ["argcomplete>=3"]
 all = [
-    "arcasleep[bidoze,unet,tree,inference,hub,prep,train,report,aws,publish,preview,completion]",
+    "arcasleep[bidoze,unet,tree,xylem,inference,hub,prep,train,report,aws,publish,preview,completion]",
 ]
 dev = ["pytest>=8", "ruff>=0.8"]
 
@@ -84,7 +86,7 @@ Documentation = "https://huggingface.co/arcascope"
 # The shared code and each model family keep their own source tree; one
 # distribution installs them all.
 [tool.setuptools.packages.find]
-where = ["core/src", "bidoze/src", "unet/src", "tree/src"]
+where = ["core/src", "bidoze/src", "unet/src", "tree/src", "xylem/src"]
 
 [tool.setuptools.package-data]
 "arcasleep.artifacts" = ["templates/*.md"]
@@ -112,7 +114,7 @@ ignore = ["E501", "B905"]
 # roots from the repository root, so they are otherwise treated as third-party.
 # Naming them keeps the convention -- a third-party block, a blank line, then
 # the first-party block -- under `ruff check --fix`.
-known-first-party = ["arcasleep", "arcasleep_bidoze", "arcasleep_unet", "arcasleep_tree"]
+known-first-party = ["arcasleep", "arcasleep_bidoze", "arcasleep_unet", "arcasleep_tree", "arcasleep_xylem"]
 
 [tool.pytest.ini_options]
-testpaths = ["core/tests", "bidoze/tests", "unet/tests", "tree/tests"]
+testpaths = ["core/tests", "bidoze/tests", "unet/tests", "tree/tests", "xylem/tests"]
