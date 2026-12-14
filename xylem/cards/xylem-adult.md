@@ -205,7 +205,7 @@ The released `hr/` and `nohr/` bundles are trained on all four cohorts (both con
 
 ## Provenance
 
-- Code: [Arcascope/sleep-models](https://github.com/Arcascope/sleep-models) commit `7866a96`.
+- Code: [Arcascope/sleep-models](https://github.com/Arcascope/sleep-models) `main` commit `b1c938d`.
 - Stage 1: 3-seed LightGBM binary (`M_sw`) trained on 3-fold OOF for Stage-2 causal history (no leakage) plus 3-seed final ensemble.
 - Stage 2: 3-seed dilated residual TCN (`d_model=64`, `k=7`, `dilations=[1,2,4,8,16,32,64,128]`, 400 steps, cosine schedule, sparse-HR and full-HR dropout augmentations).
 - Stage 3: 3-class Viterbi HMM (`γ=0.25`) + adult stage-share offsets.
