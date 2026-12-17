@@ -45,7 +45,7 @@ from arcasleep_xylem.tcn import (
 @dataclass(frozen=True)
 class TrainConfig:
     seeds: tuple[int, ...] = (0, 1, 2)
-    window_epochs: int = 1536
+    window_epochs: int = 960
     tcn_steps: int = 400
     tcn_batch_size: int = 16
     tcn_lr: float = 2e-3
@@ -158,6 +158,18 @@ def _drop_excluded_recordings(df: pd.DataFrame) -> pd.DataFrame:
     return df.loc[~drop].reset_index(drop=True)
 
 
+def covering_window_starts(t_len: int, win: int) -> list[int]:
+    """Start epochs of the fewest ``win``-epoch copies that cover a recording of ``t_len`` epochs.
+
+    The first copy starts at epoch 0 and the last ends at the final epoch; any copies between
+    them are spaced evenly. A recording of ``win`` epochs or fewer gets one copy.
+    """
+    if t_len <= win:
+        return [0]
+    n = -(-t_len // win)
+    return [int(round(i * (t_len - win) / (n - 1))) for i in range(n)]
+
+
 def _build_training_windows(
     x_base: np.ndarray,
     sleep_calls: np.ndarray,
@@ -185,7 +197,6 @@ def _build_training_windows(
                 wake_donors.append(rec_x_ab[ra:rb])
 
     win = cfg.window_epochs
-    stride = max(1, win // 2)
     n_feat = x_base.shape[1] + 1 + len(HISTORY_COLUMNS)
     x_list, y3_list, smask_list, pres_list, w_list = [], [], [], [], []
 
@@ -225,14 +236,7 @@ def _build_training_windows(
                 scaled = apply_feature_noise_and_dropout(scaled, rng, cfg.augment)
 
             t_len = len(scaled)
-            if t_len <= win:
-                offsets = [0]
-            else:
-                offsets = list(range(0, t_len - win + 1, stride))
-                if offsets[-1] + win < t_len:
-                    offsets.append(max(0, t_len - win))
-
-            for off in offsets:
+            for off in covering_window_starts(t_len, win):
                 sl = slice(off, min(off + win, t_len))
                 chunk_len = sl.stop - sl.start
                 xw = np.zeros((win, n_feat), dtype=np.float32)
@@ -446,38 +450,23 @@ def train_xylem(
     # Fit 3-class share offsets on sleep epochs using batched fixed-length windows (fast on GPU).
     print("[xylem] Step 5/5: fitting 3-class share offsets & Stage-3 HMM...", flush=True)
     tcn_x_all = scaler.transform(tcn_raw_all)
-    p_ldr_all = np.zeros((len(df), 3), dtype=np.float64)
+    p_ldr_sum = np.zeros((len(df), 3), dtype=np.float64)
+    p_ldr_count = np.zeros(len(df), dtype=np.float64)
     win = cfg.window_epochs
-    stride = max(1, win // 2)
     n_feat = tcn_x_all.shape[1]
-    spans: list[tuple[int, int, int]] = []
+    spans: list[tuple[int, int]] = []
     chunks_x, chunks_p = [], []
     for a, b in zip(bounds[:-1], bounds[1:]):
-        rec_len = b - a
-        if rec_len <= win:
+        for rel in covering_window_starts(b - a, win):
+            start = a + rel
+            end = min(start + win, b)
             xw = np.zeros((win, n_feat), dtype=np.float32)
             pw = np.zeros(win, dtype=bool)
-            xw[:rec_len] = tcn_x_all[a:b]
-            pw[:rec_len] = present_all[a:b]
+            xw[: end - start] = tcn_x_all[start:end]
+            pw[: end - start] = present_all[start:end]
             chunks_x.append(xw)
             chunks_p.append(pw)
-            spans.append((a, b, 0))
-        else:
-            off = a
-            while off < b:
-                end = min(off + win, b)
-                win_start = max(a, end - win)
-                clen = end - win_start
-                xw = np.zeros((win, n_feat), dtype=np.float32)
-                pw = np.zeros(win, dtype=bool)
-                xw[:clen] = tcn_x_all[win_start:end]
-                pw[:clen] = present_all[win_start:end]
-                chunks_x.append(xw)
-                chunks_p.append(pw)
-                spans.append((off, end, off - win_start))
-                if end == b:
-                    break
-                off += stride
+            spans.append((start, end))
 
     import jax
     import jax.numpy as jnp
@@ -497,8 +486,11 @@ def train_xylem(
         bx = jnp.asarray(bx_all[s_idx : s_idx + bs])
         bp = jnp.asarray(bp_all[s_idx : s_idx + bs])
         mean_p = np.mean([np.asarray(_batch_probs(p, bx, bp), dtype=np.float64) for p in tcn_params], axis=0)
-        for j, (off, end, local_start) in enumerate(spans[s_idx : s_idx + bs]):
-            p_ldr_all[off:end] = mean_p[j, local_start : local_start + (end - off)]
+        for j, (start, end) in enumerate(spans[s_idx : s_idx + bs]):
+            p_ldr_sum[start:end] += mean_p[j, : end - start]
+            p_ldr_count[start:end] += 1.0
+    # Epochs covered by two copies get the mean of both.
+    p_ldr_all = p_ldr_sum / np.maximum(p_ldr_count, 1.0)[:, None]
 
     is_pediatric = np.char.startswith(cohort_arr.astype(str), "weaver")
     has_adult_sleep = bool(np.any((~is_pediatric) & (y4 >= 1) & (y4 <= 3) & (tcn_row_weights > 0.0)))

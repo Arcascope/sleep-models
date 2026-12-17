@@ -30,7 +30,7 @@ from arcasleep_xylem.tcn import (
     predict_tcn_probs,
     save_tcn_safetensors,
 )
-from arcasleep_xylem.training import TrainConfig, train_xylem
+from arcasleep_xylem.training import TrainConfig, covering_window_starts, train_xylem
 
 
 def test_causal_history_strict_causality():
@@ -463,3 +463,12 @@ def test_excluded_recordings_and_adult_priors():
     )
     # Adult sleep has only REM (index 2 in 3-class HMM), so HMM prior must strongly favor REM over Deep (index 1)
     assert b_adult.hmm.log_prior[2] > b_adult.hmm.log_prior[1]
+
+
+def test_covering_window_starts():
+    assert covering_window_starts(500, 960) == [0]
+    assert covering_window_starts(960, 960) == [0]
+    assert covering_window_starts(1800, 960) == [0, 840]
+    starts = covering_window_starts(3000, 960)
+    assert len(starts) == 4 and starts[0] == 0 and starts[-1] == 3000 - 960
+    assert all(b - a <= 960 for a, b in zip(starts[:-1], starts[1:]))
