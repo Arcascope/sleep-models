@@ -183,15 +183,25 @@ def predict_tcn_probs(
     return np.mean(probs, axis=0)
 
 
-def fit_share_offsets_3class(logp: np.ndarray, y3: np.ndarray, iters: int = 2000, step: float = 0.1) -> np.ndarray:
+def fit_share_offsets_3class(
+    logp: np.ndarray,
+    y3: np.ndarray,
+    iters: int = 2000,
+    step: float = 0.1,
+    weights: np.ndarray | None = None,
+) -> np.ndarray:
     """Fit additive 3-class log-prob offsets matching predicted stage shares to ``y3``."""
     y = np.asarray(y3, dtype=np.int64)
     if len(y) == 0:
         return np.zeros(3, dtype=np.float64)
-    target = np.bincount(y, minlength=3) / len(y)
+    w = np.ones(len(y), dtype=np.float64) if weights is None else np.asarray(weights, dtype=np.float64)
+    w_sum = float(np.sum(w))
+    if w_sum <= 0.0:
+        return np.zeros(3, dtype=np.float64)
+    target = np.bincount(y, weights=w, minlength=3) / w_sum
     off = np.zeros(3, dtype=np.float64)
     for _ in range(iters):
-        share = np.bincount((logp + off).argmax(axis=1), minlength=3) / len(y)
+        share = np.bincount((logp + off).argmax(axis=1), weights=w, minlength=3) / w_sum
         off += step * (np.log(target + 1e-6) - np.log(share + 1e-6))
         off -= off[0]
     return off
@@ -204,6 +214,7 @@ def train_tcn_seed(
     sleep_mask_windows: np.ndarray,
     present_windows: np.ndarray,
     *,
+    window_weights: np.ndarray | None = None,
     seed: int = 0,
     steps: int = 200,
     batch_size: int = 16,
@@ -230,21 +241,42 @@ def train_tcn_seed(
         updates, new_opt_s = tx.update(grads, opt_s, p)
         return optax.apply_updates(p, updates), new_opt_s, loss
 
+    probs = None
+    if window_weights is not None:
+        w = np.maximum(np.asarray(window_weights, dtype=np.float64), 0.0)
+        if float(w.sum()) > 0.0:
+            probs = w / float(w.sum())
+
     rng = np.random.default_rng(seed)
     key = jax.random.PRNGKey(seed + 1000)
     bs = min(batch_size, n_win)
-    for _ in range(steps):
-        idx = rng.integers(0, n_win, size=bs)
-        key, sub = jax.random.split(key)
-        params, opt_state, _ = step_fn(
-            params,
-            opt_state,
-            jnp.asarray(x_windows[idx], dtype=jnp.float32),
-            jnp.asarray(y3_windows[idx], dtype=jnp.int32),
-            jnp.asarray(sleep_mask_windows[idx], dtype=jnp.float32),
-            jnp.asarray(present_windows[idx], dtype=bool),
-            sub,
-        )
+    all_idx = (
+        rng.choice(n_win, size=(steps, bs), replace=True, p=probs)
+        if probs is not None
+        else rng.integers(0, n_win, size=(steps, bs))
+    )
+    if x_windows.nbytes <= 2_400_000_000:
+        gx = jnp.asarray(x_windows, dtype=jnp.float32)
+        gy = jnp.asarray(y3_windows, dtype=jnp.int32)
+        gm = jnp.asarray(sleep_mask_windows, dtype=jnp.float32)
+        gp = jnp.asarray(present_windows, dtype=bool)
+        for s_i in range(steps):
+            b_idx = jnp.asarray(all_idx[s_i], dtype=jnp.int32)
+            key, sub = jax.random.split(key)
+            params, opt_state, _ = step_fn(params, opt_state, gx[b_idx], gy[b_idx], gm[b_idx], gp[b_idx], sub)
+    else:
+        for s_i in range(steps):
+            idx = all_idx[s_i]
+            key, sub = jax.random.split(key)
+            params, opt_state, _ = step_fn(
+                params,
+                opt_state,
+                jnp.asarray(x_windows[idx], dtype=jnp.float32),
+                jnp.asarray(y3_windows[idx], dtype=jnp.int32),
+                jnp.asarray(sleep_mask_windows[idx], dtype=jnp.float32),
+                jnp.asarray(present_windows[idx], dtype=bool),
+                sub,
+            )
     return params
 
 

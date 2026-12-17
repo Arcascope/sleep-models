@@ -417,3 +417,49 @@ def test_recordings_keyed_on_copy_and_repeated_epochs_rejected():
     ordered = _sort_recordings(split)
     assert list(ordered["subject"]) == ["a", "a", "b"]
     assert list(ordered["epoch"]) == [0, 1, 0]
+
+
+def test_excluded_recordings_and_adult_priors():
+    from arcasleep.data.excluded import EXCLUDED_RECORDINGS
+    from arcasleep_xylem.training import _drop_excluded_recordings
+
+    excl_weaver = next(iter(EXCLUDED_RECORDINGS["weaver_revised"]))
+    df = pd.DataFrame(
+        {
+            "cohort": ["weaver_revised", "weaver_revised", "weaver_revised", "aauwss"],
+            "subject": [excl_weaver, f"{excl_weaver}__unp", "keep_subj", "s01"],
+            "epoch": [0, 0, 0, 0],
+        }
+    )
+    filtered = _drop_excluded_recordings(df)
+    assert list(filtered["subject"]) == ["keep_subj", "s01"]
+
+    # Verify adult_priors_only excludes pediatric weaver rows when adult sleep rows exist
+    rows = []
+    # Weaver pediatric subjects with heavy Deep (y4 == 2)
+    for s in range(2):
+        for ep in range(40):
+            y = 2 if ep >= 10 else 0
+            rows.append({"cohort": "weaver_revised", "subject": f"w{s}", "person": f"wp{s}", "epoch": ep, "y4": y, "m": -1.0 if y else 1.0})
+    # Adult subjects with heavy REM (y4 == 3)
+    for s in range(2):
+        for ep in range(40):
+            y = 3 if ep >= 10 else 0
+            rows.append({"cohort": "SleepAccel", "subject": f"a{s}", "person": f"ap{s}", "epoch": ep, "y4": y, "m": -1.0 if y else 1.0})
+    tdf = pd.DataFrame(rows)
+    b_adult = train_xylem(
+        tdf,
+        ["m"],
+        tier="whoop_history",
+        cfg=TrainConfig(
+            seeds=(0,),
+            window_epochs=64,
+            tcn_steps=5,
+            tcn_batch_size=2,
+            adult_priors_only=True,
+            cohort_weights={"weaver_revised": 0.25},
+            tcn=TCNConfig(d_model=8, dilations=(1, 2)),
+        ),
+    )
+    # Adult sleep has only REM (index 2 in 3-class HMM), so HMM prior must strongly favor REM over Deep (index 1)
+    assert b_adult.hmm.log_prior[2] > b_adult.hmm.log_prior[1]

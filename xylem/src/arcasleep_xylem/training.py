@@ -45,13 +45,18 @@ from arcasleep_xylem.tcn import (
 @dataclass(frozen=True)
 class TrainConfig:
     seeds: tuple[int, ...] = (0, 1, 2)
-    window_epochs: int = 960
+    window_epochs: int = 1536
     tcn_steps: int = 400
     tcn_batch_size: int = 16
     tcn_lr: float = 2e-3
     hmm_gamma: float = 0.25
     threads: int = 4
     n_inner_folds: int = 3
+    drop_excluded: bool = True
+    refit_full_msw: bool = True
+    adult_priors_only: bool = True
+    cohort_weights: dict[str, float] | None = None
+    tcn_cohort_weights: dict[str, float] | None = None
     gate: GateConfig = GateConfig()
     tcn: TCNConfig = TCNConfig()
     augment: AugmentConfig = AugmentConfig()
@@ -135,12 +140,31 @@ def _extract_feature_matrix(df: pd.DataFrame, columns: list[str]) -> np.ndarray:
     return x
 
 
+def _drop_excluded_recordings(df: pd.DataFrame) -> pd.DataFrame:
+    """Drop recordings listed in ``arcasleep.data.excluded.EXCLUDED_RECORDINGS`` (ignoring copy suffixes)."""
+    if "cohort" not in df.columns or "subject" not in df.columns or len(df) == 0:
+        return df
+    try:
+        from arcasleep.data.excluded import EXCLUDED_RECORDINGS
+    except ModuleNotFoundError:
+        return df
+    cohorts = df["cohort"].astype(str).to_numpy()
+    raw_subj = df["subject"].astype(str).str.split("|", n=1).str[0].str.split("__", n=1).str[0]
+    drop = np.zeros(len(df), dtype=bool)
+    for cohort_name, ids in EXCLUDED_RECORDINGS.items():
+        drop |= (cohorts == cohort_name) & raw_subj.isin(ids).to_numpy()
+    if not drop.any():
+        return df
+    return df.loc[~drop].reset_index(drop=True)
+
+
 def _build_training_windows(
     x_base: np.ndarray,
     sleep_calls: np.ndarray,
     p_sleep: np.ndarray,
     y4: np.ndarray,
     starts: np.ndarray,
+    rec_weights: np.ndarray,
     scaler: FeatureScaler,
     hr_indices: list[int],
     missing_indices: list[int],
@@ -149,7 +173,7 @@ def _build_training_windows(
     scaled_zero_vals: np.ndarray | None,
     cfg: TrainConfig,
     rng: np.random.Generator,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Slice recordings into fixed-length TCN windows with multi-device augmentations."""
     bounds = np.r_[np.flatnonzero(np.r_[True, starts[1:] != starts[:-1]]), len(x_base)]
     # Pool of contiguous wake donor runs for spliced-wake augmentation (no cross-bout jumps).
@@ -161,14 +185,18 @@ def _build_training_windows(
                 wake_donors.append(rec_x_ab[ra:rb])
 
     win = cfg.window_epochs
+    stride = max(1, win // 2)
     n_feat = x_base.shape[1] + 1 + len(HISTORY_COLUMNS)
-    x_list, y3_list, smask_list, pres_list = [], [], [], []
+    x_list, y3_list, smask_list, pres_list, w_list = [], [], [], [], []
 
-    for a, b in zip(bounds[:-1], bounds[1:]):
+    for rec_idx, (a, b) in enumerate(zip(bounds[:-1], bounds[1:])):
         rec_x = x_base[a:b]
         rec_calls = sleep_calls[a:b]
         rec_ps = p_sleep[a:b]
         rec_y4 = y4[a:b]
+        rw = float(rec_weights[rec_idx])
+        if rw <= 0.0:
+            continue
 
         # Generate unaugmented + augmented copies per recording.
         variants = [(rec_x, rec_calls, rec_ps, rec_y4, compute_causal_history(rec_calls), False)]
@@ -197,7 +225,14 @@ def _build_training_windows(
                 scaled = apply_feature_noise_and_dropout(scaled, rng, cfg.augment)
 
             t_len = len(scaled)
-            for off in range(0, max(1, t_len), win):
+            if t_len <= win:
+                offsets = [0]
+            else:
+                offsets = list(range(0, t_len - win + 1, stride))
+                if offsets[-1] + win < t_len:
+                    offsets.append(max(0, t_len - win))
+
+            for off in offsets:
                 sl = slice(off, min(off + win, t_len))
                 chunk_len = sl.stop - sl.start
                 xw = np.zeros((win, n_feat), dtype=np.float32)
@@ -212,17 +247,20 @@ def _build_training_windows(
                 mw[:chunk_len] = is_sleep.astype(np.float32)
                 pw[:chunk_len] = v_present[sl]
 
-                if mw.sum() > 0:
+                n_sleep = float(mw.sum())
+                if n_sleep > 0.0:
                     x_list.append(xw)
                     y3_list.append(yw)
                     smask_list.append(mw)
                     pres_list.append(pw)
+                    w_list.append(rw * n_sleep)
 
     return (
         np.stack(x_list, axis=0),
         np.stack(y3_list, axis=0),
         np.stack(smask_list, axis=0),
         np.stack(pres_list, axis=0),
+        np.asarray(w_list, dtype=np.float64),
     )
 
 
@@ -242,6 +280,8 @@ def train_xylem(
     if leaked:
         raise ValueError(f"feature columns include the label or person column: {leaked}")
     check_unique_epochs(table)
+    if cfg.drop_excluded:
+        table = _drop_excluded_recordings(table)
     df = _sort_recordings(table)
     x_base = _extract_feature_matrix(df, base_feature_names)
     present_all = np.any(np.isfinite(x_base), axis=1)
@@ -250,14 +290,31 @@ def train_xylem(
     labeled = np.isfinite(y4_raw) & (y4_raw >= 0) & (y4_raw <= 3)
     y4 = np.where(labeled, y4_raw, -1).astype(np.int64)
     y_sleep = (y4 > 0).astype(np.int64)
+
+    msw_cw = {"aauwss": 92.0 / 13.0, **(cfg.cohort_weights or {})}
+    tcn_cw = {"aauwss": 92.0 / 13.0, **(cfg.tcn_cohort_weights if cfg.tcn_cohort_weights is not None else (cfg.cohort_weights or {}))}
+    base_w = (
+        pd.to_numeric(df["weight"], errors="coerce").fillna(1.0).to_numpy(dtype=np.float64)
+        if "weight" in df.columns
+        else np.ones(len(df), dtype=np.float64)
+    )
     if "cohort" in df.columns:
-        weights = np.where(df["cohort"].astype(str).to_numpy() == "aauwss", 92.0 / 13.0, 1.0)
+        cohort_arr = df["cohort"].astype(str).to_numpy()
+        weights = base_w * np.array([msw_cw.get(c, 1.0) for c in cohort_arr], dtype=np.float64)
+        tcn_row_weights = base_w * np.array([tcn_cw.get(c, 1.0) for c in cohort_arr], dtype=np.float64)
     else:
-        weights = np.ones(len(df), dtype=np.float64)
+        cohort_arr = np.full(len(df), "", dtype=str)
+        weights = base_w.copy()
+        tcn_row_weights = base_w.copy()
+
     persons = (
-        df[person_col].astype(str).to_numpy()
-        if person_col in df.columns
-        else (df["subject"].astype(str).to_numpy() if "subject" in df.columns else np.zeros(len(df), dtype=str))
+        (df["cohort"].astype(str) + "/" + df[person_col].astype(str)).to_numpy()
+        if ("cohort" in df.columns and person_col in df.columns)
+        else (
+            df[person_col].astype(str).to_numpy()
+            if person_col in df.columns
+            else (df["subject"].astype(str).to_numpy() if "subject" in df.columns else np.zeros(len(df), dtype=str))
+        )
     )
     starts = _recording_starts(df)
 
@@ -282,21 +339,26 @@ def train_xylem(
     inner_id = np.array([fold_map.get(p, -1) for p in persons], dtype=np.int64)
 
     oof_p_sleep = np.zeros(len(df), dtype=np.float64)
+    oof_iters: list[int] = []
     if n_inner > 1:
         for k in range(n_inner):
-            tr = labeled & (inner_id != k)
+            tr = labeled & (inner_id != k) & (weights > 0.0)
             va = inner_id == k
-            b, _ = fit_msw_seed(
+            b, b_iter = fit_msw_seed(
                 x_base[tr], y_sleep[tr], weights[tr], persons[tr], seed=100 + k, threads=cfg.threads
             )
+            oof_iters.append(b_iter)
             oof_p_sleep[va] = b.predict(x_base[va])
     else:
-        b, _ = fit_msw_seed(
-            x_base[labeled], y_sleep[labeled], weights[labeled], persons[labeled], seed=100, threads=cfg.threads
+        tr = labeled & (weights > 0.0)
+        b, b_iter = fit_msw_seed(
+            x_base[tr], y_sleep[tr], weights[tr], persons[tr], seed=100, threads=cfg.threads
         )
+        oof_iters.append(b_iter)
         oof_p_sleep = b.predict(x_base)
 
-    o_sw = fit_share_offset(oof_p_sleep[labeled], y_sleep[labeled])
+    fit_labeled = labeled & (weights > 0.0)
+    o_sw = float(-np.quantile(np.log(np.clip(oof_p_sleep[fit_labeled], 1e-7, 1 - 1e-7) / (1 - np.clip(oof_p_sleep[fit_labeled], 1e-7, 1 - 1e-7))), 1.0 - float(np.average(y_sleep[fit_labeled], weights=weights[fit_labeled])))) if fit_labeled.any() else fit_share_offset(oof_p_sleep[labeled], y_sleep[labeled])
     gate_cfg = replace(cfg.gate, o_sw=o_sw)
     bounds = np.r_[np.flatnonzero(np.r_[True, starts[1:] != starts[:-1]]), len(df)]
     oof_p_sleep = np.where(present_all, np.clip(oof_p_sleep, 0.0, 1.0), 0.0)
@@ -306,11 +368,21 @@ def train_xylem(
         oof_calls[a:b] = np.where(present_all[a:b], rec_mask, 0).astype(np.int8)
 
     # Step 2: Fit final M_sw seed ensemble on all labeled training data.
-    print(f"[xylem] Step 2/5: fitting final M_sw ({len(cfg.seeds)} seeds, o_sw={o_sw:+.3f})...", flush=True)
+    full_rounds = max(10, int(round(float(np.median(oof_iters))))) if (cfg.refit_full_msw and n_inner > 1 and oof_iters) else None
+    print(
+        f"[xylem] Step 2/5: fitting final M_sw ({len(cfg.seeds)} seeds, o_sw={o_sw:+.3f}, rounds={full_rounds or 'early_stop'})...",
+        flush=True,
+    )
     msw_boosters = []
     for seed in cfg.seeds:
         b, _ = fit_msw_seed(
-            x_base[labeled], y_sleep[labeled], weights[labeled], persons[labeled], seed=seed, threads=cfg.threads
+            x_base[fit_labeled],
+            y_sleep[fit_labeled],
+            weights[fit_labeled],
+            persons[fit_labeled],
+            seed=seed,
+            threads=cfg.threads,
+            rounds=full_rounds,
         )
         msw_boosters.append(b)
 
@@ -336,16 +408,18 @@ def train_xylem(
     )
 
     # Step 4: Train 3-class TCN seed ensemble with sparse-HR and spliced-wake augmentations.
+    rec_tcn_weights = np.array([float(np.mean(tcn_row_weights[a:b])) for a, b in zip(bounds[:-1], bounds[1:])], dtype=np.float64)
     tcn_params = []
     for seed in cfg.seeds:
         print(f"[xylem] Step 4/5: training TCN seed {seed} ({cfg.tcn_steps} steps)...", flush=True)
         seed_rng = np.random.default_rng(seed + 42)
-        xw, yw, mw, pw = _build_training_windows(
+        xw, yw, mw, pw, ww = _build_training_windows(
             x_base,
             oof_calls,
             oof_p_sleep,
             y4,
             starts,
+            rec_tcn_weights,
             scaler,
             hr_indices,
             missing_indices,
@@ -361,6 +435,7 @@ def train_xylem(
             yw,
             mw,
             pw,
+            window_weights=ww,
             seed=seed,
             steps=cfg.tcn_steps,
             batch_size=cfg.tcn_batch_size,
@@ -373,20 +448,36 @@ def train_xylem(
     tcn_x_all = scaler.transform(tcn_raw_all)
     p_ldr_all = np.zeros((len(df), 3), dtype=np.float64)
     win = cfg.window_epochs
+    stride = max(1, win // 2)
     n_feat = tcn_x_all.shape[1]
-    spans: list[tuple[int, int]] = []
+    spans: list[tuple[int, int, int]] = []
     chunks_x, chunks_p = [], []
     for a, b in zip(bounds[:-1], bounds[1:]):
-        for off in range(a, b, win):
-            end = min(off + win, b)
-            clen = end - off
+        rec_len = b - a
+        if rec_len <= win:
             xw = np.zeros((win, n_feat), dtype=np.float32)
             pw = np.zeros(win, dtype=bool)
-            xw[:clen] = tcn_x_all[off:end]
-            pw[:clen] = present_all[off:end]
+            xw[:rec_len] = tcn_x_all[a:b]
+            pw[:rec_len] = present_all[a:b]
             chunks_x.append(xw)
             chunks_p.append(pw)
-            spans.append((off, end))
+            spans.append((a, b, 0))
+        else:
+            off = a
+            while off < b:
+                end = min(off + win, b)
+                win_start = max(a, end - win)
+                clen = end - win_start
+                xw = np.zeros((win, n_feat), dtype=np.float32)
+                pw = np.zeros(win, dtype=bool)
+                xw[:clen] = tcn_x_all[win_start:end]
+                pw[:clen] = present_all[win_start:end]
+                chunks_x.append(xw)
+                chunks_p.append(pw)
+                spans.append((off, end, off - win_start))
+                if end == b:
+                    break
+                off += stride
 
     import jax
     import jax.numpy as jnp
@@ -406,17 +497,25 @@ def train_xylem(
         bx = jnp.asarray(bx_all[s_idx : s_idx + bs])
         bp = jnp.asarray(bp_all[s_idx : s_idx + bs])
         mean_p = np.mean([np.asarray(_batch_probs(p, bx, bp), dtype=np.float64) for p in tcn_params], axis=0)
-        for j, (off, end) in enumerate(spans[s_idx : s_idx + bs]):
-            p_ldr_all[off:end] = mean_p[j, : end - off]
+        for j, (off, end, local_start) in enumerate(spans[s_idx : s_idx + bs]):
+            p_ldr_all[off:end] = mean_p[j, local_start : local_start + (end - off)]
 
-    sleep_rows = (y4 >= 1) & (y4 <= 3)
+    is_pediatric = np.char.startswith(cohort_arr.astype(str), "weaver")
+    has_adult_sleep = bool(np.any((~is_pediatric) & (y4 >= 1) & (y4 <= 3) & (tcn_row_weights > 0.0)))
+    prior_mask = (~is_pediatric) if (cfg.adult_priors_only and has_adult_sleep) else np.ones(len(df), dtype=bool)
+
+    sleep_rows = (y4 >= 1) & (y4 <= 3) & prior_mask & (tcn_row_weights > 0.0)
     stage_offsets = fit_share_offsets_3class(
-        np.log(np.clip(p_ldr_all[sleep_rows], 1e-7, 1.0)), y4[sleep_rows] - 1
+        np.log(np.clip(p_ldr_all[sleep_rows], 1e-7, 1.0)),
+        y4[sleep_rows] - 1,
+        weights=tcn_row_weights[sleep_rows],
     )
 
     # Step 5: Fit Stage-3 3-class HMM on contiguous PSG sleep bouts (never across wake gaps).
     y3_seqs = []
     for a, b in zip(bounds[:-1], bounds[1:]):
+        if not prior_mask[a]:
+            continue
         rec_y = y4[a:b]
         sleep_m = (rec_y >= 1) & (rec_y <= 3)
         for ra, rb in _contiguous_runs(sleep_m):
