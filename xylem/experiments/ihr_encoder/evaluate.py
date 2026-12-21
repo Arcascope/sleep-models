@@ -4,7 +4,8 @@ For each (arch, resolution): single-seed test κ, mean ± SD over seeds, and the
 (mean softmax probabilities, then argmax) with pooled accuracy / κ, per-night κ and per-class
 recall. Contrasts on the 3-seed averages, pooled κ, with 95% intervals from resampling test nights
 (5,000 draws, the same draws for every contrast):
-  - encoder gain: hybrid − features-only at each resolution;
+  - encoder gain: hybrid − each features-only arm (``xtcn``; ``xtcn92``, the hybrid's size, when
+    its runs exist) at each resolution;
   - resolution cost: 1s − beat and 5s − beat within each arch.
 
 Usage: python xylem/experiments/ihr_encoder/evaluate.py RUN_DIR CACHE SPLIT.json OUT.json
@@ -19,7 +20,8 @@ from pathlib import Path
 import numpy as np
 from train import confusion, kappa, metrics
 
-ARCHS = ("xtcn", "hybrid")
+ARCHS = ("xtcn", "xtcn92", "hybrid")
+BASELINES = ("xtcn", "xtcn92")
 RES = ("beat", "1s", "5s")
 SEEDS = (0, 1, 2)
 CLASSES_ORDER = ("wake", "light", "deep", "rem")
@@ -54,7 +56,8 @@ def main() -> None:
         "resolution_cost": {},
     }
     cms: dict[tuple[str, str], np.ndarray] = {}
-    for arch in ARCHS:
+    archs = [x for x in ARCHS if (a.run_dir / f"{x}_beat_s0" / "results.json").exists()]
+    for arch in archs:
         for r in RES:
             probs, single = [], []
             for s in SEEDS:
@@ -69,9 +72,10 @@ def main() -> None:
                 "sd_seed_kappa": float(np.std(single, ddof=1)),
                 "avg3": metrics(pred, y),
             }
-    for r in RES:
-        res["encoder_gain"][r] = contrast(cms[("hybrid", r)], cms[("xtcn", r)])
-    for arch in ARCHS:
+    for base in [b for b in BASELINES if b in archs]:
+        for r in RES:
+            res["encoder_gain"][f"{r}_vs_{base}"] = contrast(cms[("hybrid", r)], cms[(base, r)])
+    for arch in archs:
         for r in RES[1:]:
             res["resolution_cost"][f"{arch}_{r}_vs_beat"] = contrast(
                 cms[(arch, r)], cms[(arch, "beat")]
