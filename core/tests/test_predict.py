@@ -212,3 +212,24 @@ def test_the_default_calls_sleep_by_the_summed_probability_and_argmax_restores_t
 
     assert list(summed.stage_raw) == ["light"] * 4
     assert list(legacy.stage_raw) == ["wake"] * 4
+
+
+def test_the_bundled_tree_finds_the_main_sleep_window(monkeypatch) -> None:
+    from arcasleep import predict
+
+    n = 12 * 120  # 12 h of 30 s epochs
+    t = np.arange(n * 30, dtype=float)
+    angle = np.deg2rad(10.0) * (np.floor(t / 5.0) % 2)  # 1 g, posture flips every 5 s: HDCZA finds no window
+    accel = np.column_stack([t, np.cos(angle), np.zeros_like(t), np.sin(angle)])
+    epoch_start_s = 30.0 * np.arange(n)
+    tree_sleep = (epoch_start_s >= 6 * 3600) & (epoch_start_s < 9 * 3600)
+    monkeypatch.setattr(predict, "tree_sleep_epochs", lambda *args: tree_sleep)
+    stage_raw = np.where(np.arange(n) % 2 == 0, "light", "wake").astype(object)
+
+    result = predict.finish_prediction(
+        accel, 0.0, epoch_start_s, np.full((n, 4), 0.25), predict.STAGE_NAMES,
+        np.zeros(n, bool), stage_raw, sleep_tree={}, ggir_error_fails=True,
+    )
+
+    np.testing.assert_array_equal(result.is_spt, tree_sleep)
+    np.testing.assert_array_equal(result.is_tree_sleep, tree_sleep)

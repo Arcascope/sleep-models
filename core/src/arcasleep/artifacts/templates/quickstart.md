@@ -36,8 +36,8 @@ definition depends on recording length:
 
 - **≤ 9 hours, such as a single night:** nothing; `stage` is the model's own
   scoring, `stage_raw`.
-- **Longer, such as multi-day wear:** GGIR estimates the main sleep period
-  (`is_spt`). Inside this the model's scoring is unchanged. Outside it, sleep becomes
+- **Longer, such as multi-day wear:** $spt_rule
+  Inside this the model's scoring is unchanged. Outside it, sleep becomes
   `wake` $keep_rule, and the
   sleep that remains is flagged by `is_nap == 1`.
 
