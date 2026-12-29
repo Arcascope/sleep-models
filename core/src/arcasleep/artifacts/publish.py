@@ -674,7 +674,8 @@ def _input_requirements(
         "## Input requirements",
         "",
         "- **Columns.** Timestamp in seconds, then x, y, z acceleration in g "
-        "(divide m/s² by 9.81), from a wrist-worn triaxial accelerometer.",
+        "(for m/s² or milli-g, pass `--g 9.81` or `--g 1000` to `predict`), from a "
+        "wrist-worn triaxial accelerometer.",
     ]
     if fs is not None:
         lines.append(

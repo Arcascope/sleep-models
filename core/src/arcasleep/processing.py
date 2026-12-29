@@ -69,7 +69,8 @@ def clean_accelerometer_rows(accel: np.ndarray) -> np.ndarray:
         if not low <= median <= high:
             raise FeatureExtractionError(
                 f"median accelerometer magnitude is {median:.3g}, outside {low:g}–{high:g} g; "
-                "acceleration must be in g with gravity included (divide m/s² by 9.81)"
+                "acceleration must be in g with gravity included (divide m/s² by 9.81 and "
+                "milli-g by 1000; `predict` does this with --g 9.81 or --g 1000)"
             )
     in_range = np.all(np.abs(acc[:, 1:]) <= MAX_ABS_G, axis=1)
     dropped = int(acc.shape[0] - np.count_nonzero(in_range))
