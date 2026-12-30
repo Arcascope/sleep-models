@@ -80,6 +80,10 @@ Trained on all 5 wrist cohorts (`Wearanize+ + SleepAccel + BIDSleep + Weaver + A
 
 ### Motionless wake and proportional-bias discrepancy (Topalidis et al. 2026 benchmark)
 
+![Four-class sleep staging benchmark comparing Topalidis et al. (2026) consumer sleep trackers against Hybrid Xylem across BOAS, MESA, SleepAccel, and Wearanize+](assets/topalidis_vs_xylem_benchmark.png)
+
+![Per-cohort Bland-Altman plots for Hybrid-5s (+ MESA) across 5 physiologically distinct cohorts showing Sleep Efficiency, Total Sleep Time, REM duration, and Deep (N3) duration](assets/xylem_bland_altman_grid.png)
+
 | Cohort (Device) | Model | Total Wake rec | Motionless Wake (`cnt = 0`) rec | SE prop. slope `b₁` | SE `ICC(A,1)` | REM `ICC(A,1)` |
 |:---|:---|---:|---:|---:|---:|---:|
 | **Wearanize+ S1** (Empatica E4, `n = 92`) | **Xylem v0.2.0 `Hybrid-5s`** | **87.1%** | **78.1%** | **−0.21** | 0.56 | **0.67** |
@@ -159,6 +163,7 @@ The released v0.2.0 `Hybrid-5s` ensemble is trained on all six cohorts (`1,425` 
 ## References & Provenance
 
 - **IHR Encoder Architecture:** Sridhar, N., Shoeb, A., Stephens, P., Kharbouch, A., Shimol, D. B., Burkart, J., Ghoreyshi, A., & Myers, L. (2020). *Deep learning for automated sleep staging using instantaneous heart rate.* **npj Digital Medicine**, 3:106. https://doi.org/10.1038/s41746-020-0291-x
+- **Consumer Sleep Tracker Benchmark:** Topalidis, P. I., Kogler, L. J., Mitterer, C., Hinterberger, A., Baron, S., ter Horst, R., & Schabus, M. (2026). *Beyond the Hype? A Standardised Real-World Evaluation of Consumer Sleep Trackers (CST) in Extracting Sleep.* **Sleep**, zsag327. https://doi.org/10.1093/sleep/zsag327
 - **Code:** [Arcascope/sleep-models](https://github.com/Arcascope/sleep-models) (`arcasleep_xylem`: `ihr_encoder.py`, `gate.py`, `bundle.py`, `training.py`).
 - **Stage 1:** 3-seed LightGBM binary (`M_sw`) + 24h hysteresis gate + padded convex-hull windowing (`max_merge_gap_epochs = 240`, `pad_epochs = 60`, `min_window_epochs = 30`).
 - **Stage 2:** 3-seed 5-stage `HybridTCN` (`d_model = 64`, `k = 7`, `dilations = [1, 2, 4, 8, 16, 32, 64, 128]`, 40 epochs, cosine-warmup AdamW `lr = 1e-3`, `wd = 1e-4`, Gaussian feature noise `0.1`, early-stopped on wrist val `κ₅`).
