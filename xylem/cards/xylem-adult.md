@@ -23,15 +23,15 @@ tags:
 | **For** | Adults |
 | **Input** | Timestamped wrist accelerometer (`x, y, z` in `g`) or 30-s ActiGraph-scale counts; heart rate (bpm, binned to 5-s) |
 | **Tiers included** | `hr/` (v0.2.0 5-stage `Hybrid-5s` + LightGBM convex-hull gate) and `nohr/` (v0.1.0 accel-only wake-gated tier) |
-| **Wearanize+, held out (S1)** | **v0.2.0 `Hybrid-5s` (+ MESA):** 5-stage κ **0.562**, 4-stage κ **0.576** |
+| **Wearanize+, held out (S1)** | **v0.2.0 `Hybrid-5s` (+ MESA):** 5-stage κ **0.562**, 4-stage κ **0.576**, sleep/wake κ **0.639** |
 | | **v0.1.0 HR:** 4-stage κ **0.530**, sleep/wake κ **0.642** |
 | | **v0.1.0 Accel-only:** 4-stage κ **0.460**, sleep/wake κ **0.643** |
 | | (human S2 vs S1 0.732 / 0.602) |
-| **SleepAccel, held out** | **v0.2.0 `Hybrid-5s` (+ MESA):** 5-stage κ **0.571**, 4-stage κ **0.611** |
+| **SleepAccel, held out** | **v0.2.0 `Hybrid-5s` (+ MESA):** 5-stage κ **0.571**, 4-stage κ **0.611**, sleep/wake κ **0.616** |
 | | **v0.1.0 HR (cont.):** 4-stage κ **0.525** (0.537 lights-out), sleep/wake κ **0.566** |
 | | **v0.1.0 Accel-only (cont.):** 4-stage κ **0.397**, sleep/wake κ **0.577** |
-| **BOAS, held out (all-cohort v0.2.0)** | **PSG+IMU (`n = 71`):** 5-stage κ **0.648**, 4-stage κ **0.669**, acc₅ **78.4%** |
-| | **HB+IMU (`n = 56`):** 5-stage κ **0.625**, 4-stage κ **0.648**, acc₅ **77.0%** |
+| **BOAS, held out (all-cohort v0.2.0)** | **PSG+IMU (`n = 71`):** 5-stage κ **0.648**, 4-stage κ **0.669**, sleep/wake κ **0.758**, acc₅ **78.4%** |
+| | **HB+IMU (`n = 56`):** 5-stage κ **0.625**, 4-stage κ **0.648**, sleep/wake κ **0.708**, acc₅ **77.0%** |
 | **24h daytime false-sleep (free-living)** | **WHOOP (`n = 9` days):** **0.0 min/day** daytime (`09:00–21:00`) false sleep |
 | | **Hub DB Oura (`n = 15` days):** **0.7 min/day** daytime (`09:00–21:00`) false sleep |
 | **Compute** | Stage 1 LightGBM `0.010 GFLOPs` (`1.19 ms` CPU / 24h) → Stage 2 `Hybrid-5s` `1.23 GFLOPs` / 8h hull (`~3×` less than 24h) |
@@ -41,7 +41,7 @@ tags:
 
 Xylem v0.2.0 upgrades the adult HR-enabled model from v0.1.0's 4-stage features-only TCN to a **5-stage `Hybrid-5s` architecture** trained on a unified `(30-s ActiGraph-scale counts + 5-s BPM)` surface across **six sleep cohorts including MESA**, paired with **Stage-1 LightGBM convex-hull sleep-window handoff**:
 
-- **Native 5-stage (`Wake / N1 / N2 / N3 / REM`) supervision with large 4-stage gains over v0.1.0.** On strictly held-out **Wearanize+** (`n = 92` nights, Scorer 1), v0.2.0 lifts 4-stage κ from `0.530` (v0.1.0 HR) to **0.576** (`κ₅ = 0.562`, `acc₅ = 69.2%`). On strictly held-out **SleepAccel** (`n = 30` Apple Watch nights), v0.2.0 lifts 4-stage κ from `0.525` (v0.1.0 continuous) / `0.537` (lights-out) to **0.611** (`κ₅ = 0.571`, `acc₅ = 70.6%`).
+- **Native 5-stage (`Wake / N1 / N2 / N3 / REM`) supervision with large 4-stage gains over v0.1.0.** On strictly held-out **Wearanize+** (`n = 92` nights, Scorer 1), v0.2.0 lifts 4-stage κ from `0.530` (v0.1.0 HR) to **0.576** (`κ₅ = 0.562`, `κ₂ = 0.639`, `acc₅ = 69.2%`). On strictly held-out **SleepAccel** (`n = 30` Apple Watch nights), v0.2.0 lifts 4-stage κ from `0.525` (v0.1.0 continuous) / `0.537` (lights-out) to **0.611** (`κ₅ = 0.571`, `κ₂ = 0.616`, `acc₅ = 70.6%`).
 - **Sridhar et al. (2020) 1D-CNN instantaneous heart-rate encoder (`Hybrid-5s`).** Adding a 5-block residual 1D-CNN encoder with BatchNorm and squeeze-excitation over 2-minute windows of 5-s-binned BPM (following [Sridhar et al. 2020](https://doi.org/10.1038/s41746-020-0291-x), *npj Digital Medicine* 3:106) synergizes strongly with MESA scale (`+0.015` to `+0.061` κ₅ over features-only TCN across every holdout).
 - **Avoids the commercial wrist-tracker collapse on motionless wake and low-SE nights.** Benchmarked with Menghini-style discrepancy metrics against Topalidis et al. (2026), `Hybrid-5s (+ MESA)` achieves **78.1%** motionless-wake (`cnt = 0`) recall on Wearanize+, **82.1% / 77.9%** on BOAS PSG/HB, and **74.5%** on MESA test, with Sleep Efficiency proportional-bias slopes of **−0.01 to −0.25** (3–4× flatter than commercial wearables' `−0.61` to `−0.85`).
 - **LightGBM convex-hull sleep-window handoff eliminates daytime false sleep and cuts 24h compute ~3×.** Stage-1 LightGBM `M_sw` runs over the full 24h recording (`0.010 GFLOPs`, `1.19 ms` CPU) to identify sleep bouts and their padded convex hull(s), then hands only those windows (~7–9 h) to ungated 5-stage `Hybrid-5s + TCN` (`1.23 GFLOPs` / 8h vs `3.69 GFLOPs` / 24h). Outside the hull, epochs are locked to `Wake`; inside the hull, `Hybrid-5s` runs ungated so motionless wake (WASO) and sleep-onset/offset edges remain sharp.
@@ -69,7 +69,7 @@ All primary wrist comparisons below use **leave-cohort-out (held-out cohort) val
 
 | Model | Protocol | Recording | 5-stage κ | 4-stage κ (95% CI) | Sleep/wake κ (95% CI) | Model − 2nd scorer (95% CI) | Sleep sens. | Wake spec. | Sleep F1 |
 |:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|
-| **Xylem v0.2.0 `Hybrid-5s` (+ MESA)** | Held out | Lights out | **0.562** | **0.576** | — | — | — | **87.1%** | — |
+| **Xylem v0.2.0 `Hybrid-5s` (+ MESA)** | Held out | Lights out | **0.562** | **0.576** | **0.639** | — | — | **87.1%** | — |
 | **Xylem v0.1.0 (Accel + HR)** | Held out | Continuous | — | 0.530 [0.500, 0.560] | **0.642** [0.605, 0.679] | **+0.040** [+0.007, +0.075] | 95.2% | 78.9% | 96.1% |
 | **Xylem v0.1.0 (Accel + HR)** | Held out | Lights out | — | 0.532 [0.502, 0.561] | **0.642** [0.605, 0.679] | **+0.040** [+0.006, +0.074] | 95.2% | 78.9% | 96.1% |
 | **Xylem v0.1.0 (Accel-only)** | Held out | Continuous | — | 0.460 [0.431, 0.486] | **0.643** [0.607, 0.679] | **+0.041** [+0.008, +0.076] | 94.8% | 81.0% | 96.0% |
@@ -84,7 +84,7 @@ All primary wrist comparisons below use **leave-cohort-out (held-out cohort) val
 
 | Model | Protocol | Recording | 5-stage κ | 4-stage κ (95% CI) | Sleep/wake κ (95% CI) | Model − 2nd scorer (95% CI) | Sleep sens. | Wake spec. | Sleep F1 |
 |:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|
-| **Xylem v0.2.0 `Hybrid-5s` (+ MESA)** | Held out | Lights out | **0.547** | **0.578** | — | — | — | — | — |
+| **Xylem v0.2.0 `Hybrid-5s` (+ MESA)** | Held out | Lights out | **0.547** | **0.578** | **0.653** | — | — | — | — |
 | **Xylem v0.1.0 (Accel + HR)** | Held out | Continuous | — | 0.512 [0.485, 0.540] | 0.594 [0.560, 0.628] | −0.007 [−0.041, +0.026] | 97.6% | 55.6% | 94.3% |
 | **Xylem v0.1.0 (Accel-only)** | Held out | Continuous | — | 0.449 [0.420, 0.476] | 0.604 [0.570, 0.637] | +0.002 [−0.028, +0.033] | 97.3% | 57.6% | 94.3% |
 | Tree (Accel + HR) | Held out | Continuous | — | 0.461 [0.437, 0.483] | 0.606 [0.575, 0.636] | +0.004 [−0.028, +0.036] | 97.0% | 59.4% | 94.1% |
@@ -101,7 +101,7 @@ Every held-out model was trained without any SleepAccel night.
 
 | Model | Protocol | Recording | Nights | 5-stage κ | 4-stage κ (95% CI) | Sleep/wake κ (95% CI) | Sleep sens. | Wake spec. | Sleep F1 |
 |:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|
-| **Xylem v0.2.0 `Hybrid-5s` (+ MESA)** | Held out | Lights out | 30 | **0.571** | **0.611** | — | — | **59.4%** | — |
+| **Xylem v0.2.0 `Hybrid-5s` (+ MESA)** | Held out | Lights out | 30 | **0.571** | **0.611** | **0.616** | — | **59.4%** | — |
 | **Xylem v0.1.0 (Accel + HR)** | Held out | Continuous | 30 | — | 0.525 [0.482, 0.564] | 0.566 [0.492, 0.635] | 98.9% | 53.0% | **97.0%** |
 | **Xylem v0.1.0 (Accel + HR)** | Held out | Lights out | 30 | — | 0.537 [0.497, 0.576] | 0.522 [0.443, 0.598] | 99.1% | 46.5% | 96.9% |
 | **Xylem v0.1.0 (Accel-only)** | Held out | Continuous | 30 | — | 0.397 [0.347, 0.445] | **0.577** [0.502, 0.647] | 98.7% | 54.9% | **97.0%** |
