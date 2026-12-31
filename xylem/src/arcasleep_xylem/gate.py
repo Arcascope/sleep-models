@@ -49,6 +49,68 @@ class GateConfig:
         return cls(**valid)
 
 
+@dataclass(frozen=True)
+class HullConfig:
+    """Parameters for building padded convex-hull sleep windows from Stage-1 bouts.
+
+    Stage-1 LightGBM identifies sleep bouts across a 24h+ recording; bouts separated
+    by at most ``max_merge_gap_epochs`` (e.g. nocturnal WASO up to 2 h) are merged into
+    one contiguous convex-hull window, padded by ``pad_epochs`` on each edge so the
+    downstream Hybrid-5s TCN sees sleep onset and final wake-up cleanly.
+    """
+
+    max_merge_gap_epochs: int = 240  # 2 h: bridge nocturnal WASO into one hull
+    pad_epochs: int = 60  # 30 min context on each edge of the hull
+    min_window_epochs: int = 30  # 15 min minimum merged sleep hull
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> HullConfig:
+        valid = {k: v for k, v in data.items() if k in cls.__dataclass_fields__}
+        return cls(**valid)
+
+
+def extract_sleep_hull_windows(
+    sleep_mask: np.ndarray,
+    cfg: HullConfig | None = None,
+) -> list[tuple[int, int]]:
+    """Return sorted, disjoint padded convex-hull ``(start, end)`` epoch slices around Stage-1 bouts."""
+    mask = np.asarray(sleep_mask, dtype=np.int8) > 0
+    n = len(mask)
+    if n == 0 or not mask.any():
+        return []
+    hc = cfg or HullConfig()
+
+    # 1. Extract raw contiguous bouts [a, b).
+    edges = np.diff(np.concatenate([[0], mask.astype(np.int8), [0]]))
+    starts = np.flatnonzero(edges == 1)
+    ends = np.flatnonzero(edges == -1)
+
+    # 2. Merge adjacent bouts separated by <= max_merge_gap_epochs into convex hulls.
+    merged: list[tuple[int, int]] = []
+    for a, b in zip(starts, ends, strict=True):
+        a_i, b_i = int(a), int(b)
+        if merged and (a_i - merged[-1][1]) <= hc.max_merge_gap_epochs:
+            merged[-1] = (merged[-1][0], b_i)
+        else:
+            merged.append((a_i, b_i))
+
+    # 3. Filter short isolated hulls, then pad and merge any overlapping padded windows.
+    padded: list[tuple[int, int]] = []
+    for a, b in merged:
+        if (b - a) < hc.min_window_epochs:
+            continue
+        lo = max(0, a - hc.pad_epochs)
+        hi = min(n, b + hc.pad_epochs)
+        if padded and lo <= padded[-1][1]:
+            padded[-1] = (padded[-1][0], max(padded[-1][1], hi))
+        else:
+            padded.append((lo, hi))
+    return padded
+
+
 def logit(p: np.ndarray) -> np.ndarray:
     p_clip = np.clip(np.asarray(p, dtype=np.float64), 1e-7, 1.0 - 1e-7)
     return np.log(p_clip) - np.log1p(-p_clip)

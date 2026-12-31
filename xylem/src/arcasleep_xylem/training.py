@@ -28,12 +28,14 @@ from arcasleep_xylem.augment import (
 from arcasleep_xylem.bundle import XylemBundle
 from arcasleep_xylem.gate import (
     GateConfig,
+    HullConfig,
     apply_hysteresis_gate,
     fit_msw_seed,
     fit_share_offset,
 )
 from arcasleep_xylem.history import HISTORY_COLUMNS, compute_causal_history
 from arcasleep_xylem.hmm import SleepHMM
+from arcasleep_xylem.ihr_encoder import train_hybrid_5stage_seed
 from arcasleep_xylem.tcn import (
     FeatureScaler,
     TCNConfig,
@@ -525,4 +527,37 @@ def train_xylem(
         hmm=hmm,
         msw_boosters=msw_boosters,
         tcn_params=tcn_params,
+    )
+
+
+def package_hybrid_v020_bundle(
+    stage1_bundle: XylemBundle,
+    *,
+    tcn_cfg: TCNConfig,
+    tcn_scaler: FeatureScaler,
+    tcn_feature_names: list[str],
+    tcn_params: list[dict[str, Any]],
+    tcn_batch_stats: list[dict[str, Any]],
+    tier: str = "hybrid_5stage",
+    use_hr_encoder: bool = True,
+    hr_bin_width_s: float | None = 5.0,
+    hull_cfg: HullConfig | None = None,
+) -> XylemBundle:
+    """Pair a Stage-1 LightGBM wake-gating bundle with a trained 5-stage Hybrid-5s TCN ensemble."""
+    return XylemBundle(
+        tier=tier,
+        base_feature_names=list(stage1_bundle.base_feature_names),
+        inputs_spec=dict(stage1_bundle.inputs_spec),
+        gate_cfg=stage1_bundle.gate_cfg,
+        tcn_cfg=tcn_cfg,
+        scaler=tcn_scaler,
+        stage_offsets=np.zeros(3, dtype=np.float64),
+        hmm=stage1_bundle.hmm,
+        msw_boosters=list(stage1_bundle.msw_boosters),
+        tcn_params=list(tcn_params),
+        use_hr_encoder=use_hr_encoder,
+        hr_bin_width_s=hr_bin_width_s,
+        tcn_feature_names_override=list(tcn_feature_names),
+        tcn_batch_stats=list(tcn_batch_stats),
+        hull_cfg=hull_cfg or HullConfig(),
     )

@@ -472,3 +472,113 @@ def test_covering_window_starts():
     starts = covering_window_starts(3000, 960)
     assert len(starts) == 4 and starts[0] == 0 and starts[-1] == 3000 - 960
     assert all(b - a <= 960 for a, b in zip(starts[:-1], starts[1:]))
+
+
+def test_extract_sleep_hull_windows():
+    from arcasleep_xylem.gate import HullConfig, extract_sleep_hull_windows
+
+    assert extract_sleep_hull_windows(np.zeros(200, dtype=np.int8)) == []
+
+    # Two nocturnal bouts separated by 40 epochs (20 min WASO) -> merged into one hull, padded by 10
+    mask = np.zeros(500, dtype=np.int8)
+    mask[100:160] = 1
+    mask[200:260] = 1
+    cfg = HullConfig(max_merge_gap_epochs=100, pad_epochs=10, min_window_epochs=30)
+    assert extract_sleep_hull_windows(mask, cfg) == [(90, 270)]
+
+    # Distant afternoon nap (>100 epochs away) stays a separate padded hull
+    mask[420:460] = 1
+    assert extract_sleep_hull_windows(mask, cfg) == [(90, 270), (410, 470)]
+
+    # Isolated short blip (< min_window_epochs) is dropped
+    short = np.zeros(200, dtype=np.int8)
+    short[50:60] = 1
+    assert extract_sleep_hull_windows(short, cfg) == []
+
+
+def test_hybrid_5stage_bundle_hull_handoff_roundtrip(tmp_path):
+    from arcasleep_xylem.gate import HullConfig, fit_msw_seed
+    from arcasleep_xylem.hmm import SleepHMM
+    from arcasleep_xylem.ihr_encoder import (
+        bin_heart_rate,
+        heart_rate_grid,
+        init_hybrid_tcn,
+        load_hybrid_safetensors,
+        predict_hybrid_probs,
+        save_hybrid_safetensors,
+    )
+    from arcasleep_xylem.tcn import FeatureScaler
+
+    # 1. Verify bin_heart_rate + heart_rate_grid + hybrid safetensors roundtrip
+    t_beats = np.arange(0.0, 600.0, 1.0)
+    bpm = 60.0 + 5.0 * np.sin(t_beats / 30.0)
+    tb, mb = bin_heart_rate(t_beats, bpm, 5.0)
+    grid = heart_rate_grid(tb, mb, n_epochs=20, width_s=5.0)
+    assert grid.shape == (20 * 64, 3)
+    assert grid[:, 2].mean() > 0.9
+
+    tcn_cfg = TCNConfig(d_model=8, dilations=(1, 2), n_out=5)
+    p0, bs0 = init_hybrid_tcn(tcn_cfg, n_features=2, use_encoder=True, seed=0)
+    st_path = tmp_path / "hybrid.safetensors"
+    save_hybrid_safetensors([p0], [bs0], st_path)
+    p_load, bs_load = load_hybrid_safetensors(st_path)
+    x_small = np.zeros((20, 2), dtype=np.float32)
+    pr_a = predict_hybrid_probs(tcn_cfg, [p0], [bs0], x_small, grid, use_encoder=True)
+    pr_b = predict_hybrid_probs(tcn_cfg, p_load, bs_load, x_small, grid, use_encoder=True)
+    assert pr_a.shape == (20, 5)
+    assert np.allclose(pr_a, pr_b, atol=1e-5)
+    assert np.allclose(pr_a.sum(axis=1), 1.0, atol=1e-5)
+
+    # 2. End-to-end XylemBundle in hybrid_5stage mode with LightGBM convex-hull handoff
+    rng = np.random.default_rng(42)
+    # 300 epochs (2.5 h): sleep only in [100, 180)
+    n = 300
+    is_slp = np.zeros(n, dtype=np.int64)
+    is_slp[100:180] = 1
+    x_feat = np.column_stack(
+        [
+            np.where(is_slp == 1, -2.5, 2.5) + rng.normal(0, 0.2, n),
+            np.where(is_slp == 1, 55.0, 75.0) + rng.normal(0, 1.0, n),
+        ]
+    )
+    persons = np.repeat(np.arange(10).astype(str), n // 10)
+    booster, _ = fit_msw_seed(x_feat, is_slp, np.ones(n), persons, seed=0)
+    scaler = FeatureScaler.fit(x_feat)
+    bundle = XylemBundle(
+        tier="hybrid_5stage",
+        base_feature_names=["motion", "hr"],
+        inputs_spec={},
+        gate_cfg=GateConfig(tau_enter=0.75, tau_stay=0.50, min_bout_epochs=20),
+        tcn_cfg=tcn_cfg,
+        scaler=scaler,
+        stage_offsets=np.zeros(3),
+        hmm=SleepHMM(log_prior=np.zeros(3), log_trans=np.zeros((3, 3))),
+        msw_boosters=[booster],
+        tcn_params=[p0],
+        use_hr_encoder=True,
+        hr_bin_width_s=5.0,
+        tcn_batch_stats=[bs0],
+        hull_cfg=HullConfig(max_merge_gap_epochs=60, pad_epochs=15, min_window_epochs=20),
+    )
+    bdir = tmp_path / "bundle_v020"
+    bundle.save(bdir)
+    loaded = XylemBundle.load(bdir)
+    assert loaded.is_hybrid_5stage
+    assert loaded.use_hr_encoder
+    assert loaded.hull_cfg == bundle.hull_cfg
+
+    df = pd.DataFrame({"epoch": np.arange(n), "motion": x_feat[:, 0], "hr": x_feat[:, 1]})
+    hr_raw = np.column_stack([np.arange(0.0, n * 30.0, 1.0), np.full(n * 30, 60.0)])
+    pred = predict_table(loaded, df, heart_rate=hr_raw, origin=0.0)
+    assert len(pred) == n
+    assert {"p_wake", "p_n1", "p_n2", "p_n3", "p_rem", "p_light", "p_deep", "stage", "stage4", "in_hull"} <= set(pred.columns)
+    # Daytime epochs well outside the padded hull [~85, ~195) must be strictly Wake (p_wake == 1.0)
+    outside = pred["in_hull"].to_numpy() == 0
+    assert outside[:70].all() and outside[210:].all()
+    assert np.all(pred.loc[outside, "p_wake"] == 1.0)
+    assert np.all(pred.loc[outside, "stage"] == 0)
+    # Inside hull, 5-stage probabilities sum to 1
+    inside = pred["in_hull"].to_numpy() == 1
+    assert inside[105:175].all()
+    p5_sum = pred.loc[inside, ["p_wake", "p_n1", "p_n2", "p_n3", "p_rem"]].sum(axis=1)
+    assert np.allclose(p5_sum, 1.0, atol=1e-5)
