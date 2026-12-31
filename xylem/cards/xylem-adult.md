@@ -69,7 +69,7 @@ All primary wrist comparisons below use **leave-cohort-out (held-out cohort) val
 
 | Model | Protocol | Recording | 5-stage κ | 4-stage κ (95% CI) | Sleep/wake κ (95% CI) | Model − 2nd scorer (95% CI) | Sleep sens. | Wake spec. | Sleep F1 |
 |:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|
-| **Xylem v0.2.0 `Hybrid-5s` (+ MESA)** | Held out | Lights out | **0.562** | **0.576** | **0.639** | — | — | **87.1%** | — |
+| **Xylem v0.2.0 `Hybrid-5s` (+ MESA)** | Held out | Lights out | **0.562** | **0.576** | **0.639** | — | 90.9% | **87.1%** | 94.3% |
 | **Xylem v0.1.0 (Accel + HR)** | Held out | Continuous | — | 0.530 [0.500, 0.560] | **0.642** [0.605, 0.679] | **+0.040** [+0.007, +0.075] | 95.2% | 78.9% | 96.1% |
 | **Xylem v0.1.0 (Accel + HR)** | Held out | Lights out | — | 0.532 [0.502, 0.561] | **0.642** [0.605, 0.679] | **+0.040** [+0.006, +0.074] | 95.2% | 78.9% | 96.1% |
 | **Xylem v0.1.0 (Accel-only)** | Held out | Continuous | — | 0.460 [0.431, 0.486] | **0.643** [0.607, 0.679] | **+0.041** [+0.008, +0.076] | 94.8% | 81.0% | 96.0% |
@@ -84,7 +84,7 @@ All primary wrist comparisons below use **leave-cohort-out (held-out cohort) val
 
 | Model | Protocol | Recording | 5-stage κ | 4-stage κ (95% CI) | Sleep/wake κ (95% CI) | Model − 2nd scorer (95% CI) | Sleep sens. | Wake spec. | Sleep F1 |
 |:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|
-| **Xylem v0.2.0 `Hybrid-5s` (+ MESA)** | Held out | Lights out | **0.547** | **0.578** | **0.653** | — | — | — | — |
+| **Xylem v0.2.0 `Hybrid-5s` (+ MESA)** | Held out | Lights out | **0.547** | **0.578** | **0.653** | — | 94.4% | **69.9%** | 93.9% |
 | **Xylem v0.1.0 (Accel + HR)** | Held out | Continuous | — | 0.512 [0.485, 0.540] | 0.594 [0.560, 0.628] | −0.007 [−0.041, +0.026] | 97.6% | 55.6% | 94.3% |
 | **Xylem v0.1.0 (Accel-only)** | Held out | Continuous | — | 0.449 [0.420, 0.476] | 0.604 [0.570, 0.637] | +0.002 [−0.028, +0.033] | 97.3% | 57.6% | 94.3% |
 | Tree (Accel + HR) | Held out | Continuous | — | 0.461 [0.437, 0.483] | 0.606 [0.575, 0.636] | +0.004 [−0.028, +0.036] | 97.0% | 59.4% | 94.1% |
@@ -101,7 +101,7 @@ Every held-out model was trained without any SleepAccel night.
 
 | Model | Protocol | Recording | Nights | 5-stage κ | 4-stage κ (95% CI) | Sleep/wake κ (95% CI) | Sleep sens. | Wake spec. | Sleep F1 |
 |:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|
-| **Xylem v0.2.0 `Hybrid-5s` (+ MESA)** | Held out | Lights out | 30 | **0.571** | **0.611** | **0.616** | — | **59.4%** | — |
+| **Xylem v0.2.0 `Hybrid-5s` (+ MESA)** | Held out | Lights out | 30 | **0.571** | **0.611** | **0.616** | **97.7%** | **59.4%** | **97.0%** |
 | **Xylem v0.1.0 (Accel + HR)** | Held out | Continuous | 30 | — | 0.525 [0.482, 0.564] | 0.566 [0.492, 0.635] | 98.9% | 53.0% | **97.0%** |
 | **Xylem v0.1.0 (Accel + HR)** | Held out | Lights out | 30 | — | 0.537 [0.497, 0.576] | 0.522 [0.443, 0.598] | 99.1% | 46.5% | 96.9% |
 | **Xylem v0.1.0 (Accel-only)** | Held out | Continuous | 30 | — | 0.397 [0.347, 0.445] | **0.577** [0.502, 0.647] | 98.7% | 54.9% | **97.0%** |
