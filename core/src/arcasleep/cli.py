@@ -324,16 +324,30 @@ def _gravity(text: str) -> float:
     return value
 
 
-def add_gravity_argument(parser: argparse.ArgumentParser) -> None:
-    """``--g`` on a ``predict`` command that reads raw accelerometer files."""
+def add_gravity_argument(
+    parser: argparse.ArgumentParser, *, needs_recording: bool = False
+) -> None:
+    """``--g`` on a ``predict`` command that reads raw accelerometer files.
+
+    With ``needs_recording`` the command also scores feature tables: ``--g``
+    parses as None when omitted, and :func:`reject_g_without_recording` refuses
+    it without ``--recording``.
+    """
     parser.add_argument(
         "--g",
         type=_gravity,
-        default=1.0,
-        help="the files' reading of 1 g: 9.81 for m/s², 1000 for milli-g (default: 1, "
+        default=None if needs_recording else 1.0,
+        help=("with --recording only: " if needs_recording else "")
+             + "the files' reading of 1 g: 9.81 for m/s², 1000 for milli-g (default: 1, "
              "acceleration in g); x, y and z are divided by this before the check "
              "that their median magnitude is 0.5–2 g",
     )
+
+
+def reject_g_without_recording(args: argparse.Namespace) -> None:
+    """Exit when ``--g`` was given for feature tables, which it does not scale."""
+    if args.g is not None and not args.recording:
+        raise SystemExit("--g applies only with --recording; feature tables are scored as they are")
 
 
 def _training_phase_configs(training_dir: Path) -> dict[str, Path]:
@@ -1083,6 +1097,7 @@ def _tree_train(args: argparse.Namespace) -> int:
 def _tree_predict(args: argparse.Namespace) -> int:
     from arcasleep_tree import tree
 
+    reject_g_without_recording(args)
     model = tree.load(args.model)
     if args.recording:
         return _tree_predict_recordings(model, args)
@@ -1107,7 +1122,7 @@ def _tree_predict_recordings(model: dict, args: argparse.Namespace) -> int:
     if many:
         out.mkdir(parents=True, exist_ok=True)
     for i, path in enumerate(args.inputs):
-        accel = read_accelerometer(path, args.time_unit, args.g)
+        accel = read_accelerometer(path, args.time_unit, args.g or 1.0)
         hr = None
         if args.heart_rate:
             hr = np.loadtxt(args.heart_rate[i], delimiter=",", skiprows=1, usecols=(0, 1), ndmin=2)
@@ -1207,7 +1222,7 @@ def _add_tree_commands(commands) -> None:
     predict.add_argument(
         "--time-unit", choices=["s", "ms", "us"], help="unit of t (default: detected)"
     )
-    add_gravity_argument(predict)
+    add_gravity_argument(predict, needs_recording=True)
     predict.add_argument(
         "-o",
         "--output",

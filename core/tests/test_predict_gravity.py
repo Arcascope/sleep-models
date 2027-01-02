@@ -55,9 +55,16 @@ _COMMANDS = [
 
 
 @pytest.mark.parametrize("command", _COMMANDS, ids=lambda c: c[0])
-@pytest.mark.parametrize(("flag", "g"), [([], 1.0), (["--g", "9.81"], 9.81), (["--g=1000"], 1000.0)])
+@pytest.mark.parametrize(("flag", "g"), [(["--g", "9.81"], 9.81), (["--g=1000"], 1000.0)])
 def test_predict_commands_take_g(command, flag, g) -> None:
     assert cli.build_parser().parse_args(command + flag).g == g
+
+
+@pytest.mark.parametrize("command", _COMMANDS, ids=lambda c: c[0])
+def test_an_omitted_g_is_1_and_unset_where_recording_is_optional(command) -> None:
+    expected = None if "--recording" in command else 1.0
+
+    assert cli.build_parser().parse_args(command).g == expected
 
 
 @pytest.mark.parametrize("command", _COMMANDS, ids=lambda c: c[0])
@@ -85,3 +92,45 @@ def test_family_predict_passes_g_to_predict_files(tmp_path, monkeypatch) -> None
 
     assert args.handler(args) == 0
     assert seen["g"] == 9.81
+
+
+@pytest.mark.parametrize("family", ["tree", "xylem"])
+@pytest.mark.parametrize("value", ["1", "1000"])
+def test_predict_rejects_g_for_feature_tables(family, value) -> None:
+    args = cli.build_parser().parse_args(
+        [family, "predict", "model", "features.parquet", "-o", "out.csv", "--g", value]
+    )
+
+    with pytest.raises(SystemExit, match="--g applies only with --recording"):
+        args.handler(args)
+
+
+@pytest.mark.parametrize(("scale", "flag"), [(1000.0, []), (9.81, []), (1.0, ["--g", "1000"])])
+def test_tree_predict_recording_checks_the_magnitude(tmp_path, monkeypatch, scale, flag) -> None:
+    tree = pytest.importorskip("arcasleep_tree.tree")
+    monkeypatch.setattr(tree, "load", lambda _: {"inputs": {}})
+    args = cli.build_parser().parse_args(
+        ["tree", "predict", "model.json", str(_write(tmp_path, scale)), "--recording",
+         "-o", str(tmp_path / "out.csv"), *flag]
+    )
+
+    with pytest.raises(FeatureExtractionError, match="--g"):
+        args.handler(args)
+
+
+@pytest.mark.parametrize(("scale", "flag"), [(1000.0, []), (9.81, []), (1.0, ["--g", "1000"])])
+def test_xylem_predict_recording_checks_the_magnitude(tmp_path, monkeypatch, scale, flag) -> None:
+    bundle = pytest.importorskip("arcasleep_xylem.bundle")
+
+    class _Bundle:
+        inputs_spec = {"features": []}
+        tier = "nohr"
+
+    monkeypatch.setattr(bundle.XylemBundle, "load", lambda _: _Bundle())
+    args = cli.build_parser().parse_args(
+        ["xylem", "predict", "bundle", str(_write(tmp_path, scale)), "--recording",
+         "-o", str(tmp_path / "out.csv"), *flag]
+    )
+
+    with pytest.raises(FeatureExtractionError, match="--g"):
+        args.handler(args)
