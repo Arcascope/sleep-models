@@ -100,6 +100,9 @@ def _xylem_predict(args: argparse.Namespace) -> int:
 
     from arcasleep_xylem.bundle import XylemBundle, predict_recording, predict_table
 
+    from arcasleep.cli import reject_g_without_recording
+
+    reject_g_without_recording(args)
     bundle = XylemBundle.load(Path(args.bundle))
     overrides: dict[str, object] = {}
     if args.gate_mode is not None:
@@ -130,7 +133,7 @@ def _xylem_predict(args: argparse.Namespace) -> int:
         if args.recording:
             from arcasleep.predict import read_accelerometer
 
-            accel = read_accelerometer(p)
+            accel = read_accelerometer(p, g=args.g or 1.0)
             hr = None
             if hr_files is not None:
                 hr_df = pd.read_csv(hr_files[idx])
@@ -272,6 +275,8 @@ def _xylem_export(args: argparse.Namespace) -> int:
 
 def add_xylem_commands(commands: argparse._SubParsersAction) -> None:
     """Register ``arcasleep xylem <train|predict|evaluate|publish>`` on the root CLI."""
+    from arcasleep.cli import add_gravity_argument
+
     group = commands.add_parser(
         FAMILY_NAME,
         help="train, run, evaluate and publish the M_sw + 3-class TCN + 3-class HMM model",
@@ -307,6 +312,7 @@ def add_xylem_commands(commands: argparse._SubParsersAction) -> None:
     pr.add_argument("inputs", nargs="+", help="recording files (with --recording) or feature tables")
     pr.add_argument("-o", "--output", required=True, help="output CSV path (or directory for multiple inputs)")
     pr.add_argument("--recording", action="store_true", help="inputs are raw accelerometer files")
+    add_gravity_argument(pr, needs_recording=True)
     pr.add_argument(
         "--heart-rate",
         nargs="+",

@@ -50,6 +50,26 @@ def processing_config(data: dict, what: str) -> ProcessingConfig:
     return ProcessingConfig.from_dict(data)
 
 
+def check_median_magnitude(accel: np.ndarray) -> None:
+    """Refuse ``(n, 4)`` rows that are not acceleration in g with gravity included.
+
+    A median magnitude over the finite rows outside ``MEDIAN_MAGNITUDE_RANGE_G``
+    raises :class:`FeatureExtractionError`; fewer than two finite rows pass.
+    """
+    acc = np.asarray(accel, dtype=np.float64)
+    acc = acc[np.all(np.isfinite(acc), axis=1)]
+    if acc.shape[0] < 2:
+        return
+    median = float(np.median(np.linalg.norm(acc[:, 1:], axis=1)))
+    low, high = MEDIAN_MAGNITUDE_RANGE_G
+    if not low <= median <= high:
+        raise FeatureExtractionError(
+            f"median accelerometer magnitude is {median:.3g}, outside {low:g}–{high:g} g; "
+            "acceleration must be in g with gravity included (divide m/s² by 9.81 and "
+            "milli-g by 1000; `predict` does this with --g 9.81 or --g 1000)"
+        )
+
+
 def clean_accelerometer_rows(accel: np.ndarray) -> np.ndarray:
     """Drop invalid rows and enforce strictly increasing timestamps.
 
@@ -57,20 +77,12 @@ def clean_accelerometer_rows(accel: np.ndarray) -> np.ndarray:
     ±``MAX_ABS_G`` g; such samples are sensor or export errors, not motion.
     Rows dropped for range are reported with a ``RuntimeWarning``.
 
-    A median magnitude over the finite rows outside ``MEDIAN_MAGNITUDE_RANGE_G``
-    raises :class:`FeatureExtractionError`: the input is not acceleration in g
-    with gravity included.
+    A median magnitude that fails :func:`check_median_magnitude` raises
+    :class:`FeatureExtractionError`.
     """
     acc = np.asarray(accel, dtype=np.float64)
     acc = acc[np.all(np.isfinite(acc), axis=1)]
-    if acc.shape[0] >= 2:
-        median = float(np.median(np.linalg.norm(acc[:, 1:], axis=1)))
-        low, high = MEDIAN_MAGNITUDE_RANGE_G
-        if not low <= median <= high:
-            raise FeatureExtractionError(
-                f"median accelerometer magnitude is {median:.3g}, outside {low:g}–{high:g} g; "
-                "acceleration must be in g with gravity included (divide m/s² by 9.81)"
-            )
+    check_median_magnitude(acc)
     in_range = np.all(np.abs(acc[:, 1:]) <= MAX_ABS_G, axis=1)
     dropped = int(acc.shape[0] - np.count_nonzero(in_range))
     if dropped:

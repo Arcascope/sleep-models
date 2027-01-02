@@ -72,7 +72,7 @@ epochs = recording.predict(model, read_accelerometer("night.csv"))
 
 ## Input requirements
 
-- **Columns.** Timestamp in seconds, then x, y, z acceleration in g (divide m/s² by 9.81), from a wrist-worn triaxial accelerometer. Milliseconds and microseconds are detected, or set with `--time-unit`.
+- **Columns.** Timestamp in seconds, then x, y, z acceleration in g (for m/s² or milli-g, pass `--g 9.81` or `--g 1000`), from a wrist-worn triaxial accelerometer. Milliseconds and microseconds are detected, or set with `--time-unit`.
 - **Sampling rate.** The recording is placed on a 25 Hz grid from its own timestamps; irregular sampling is fine. Evaluated on Empatica E4 (32 Hz) and Apple Watch recordings.
 - **Missing data.** Leave gaps as gaps; never fill them with zeros or synthetic rows.
 - **Recording edges.** Inputs whose 120-minute or 45-minute window runs past the start or end of the recording are left missing, as in training.

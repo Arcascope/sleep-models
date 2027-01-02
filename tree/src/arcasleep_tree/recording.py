@@ -15,6 +15,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from arcasleep.processing import check_median_magnitude
 from arcasleep_tree import enhanced_actigraphy, features, tree
 
 STAGES = ("wake", "light", "deep", "rem")
@@ -30,8 +31,12 @@ def feature_table(
 
     ``accel`` is ``(n, 4)``: seconds, then x, y, z in g. ``heart_rate`` is ``(m, 2)``: seconds and
     beats per minute, on the same clock, or None.
+
+    Raises :class:`arcasleep.processing.FeatureExtractionError` when ``accel``
+    fails :func:`arcasleep.processing.check_median_magnitude`.
     """
     accel = np.asarray(accel, np.float64)
+    check_median_magnitude(accel)
     accel = accel[np.argsort(accel[:, 0], kind="stable")]
     t0 = float(accel[0, 0]) if origin is None else float(origin)
     accel = accel[accel[:, 0] >= t0]

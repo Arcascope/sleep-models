@@ -175,7 +175,7 @@ epochs = predict_recording(bundle, accel, hr)
 
 ## Input requirements
 
-- **Accelerometer CSV.** Timestamp in seconds, then `x, y, z` acceleration in `g` (divide m/s² by 9.81), from a wrist-worn triaxial accelerometer. Milliseconds and microseconds are detected automatically.
+- **Accelerometer CSV.** Timestamp in seconds, then `x, y, z` acceleration in `g` (for m/s² or milli-g, pass `--g 9.81` or `--g 1000`), from a wrist-worn triaxial accelerometer. Milliseconds and microseconds are detected automatically.
 - **Sampling rate.** Placed on a 25 Hz grid from its own timestamps; irregular sampling is fine. Evaluated on Empatica E4 (32 Hz) and Apple Watch recordings.
 - **Heart rate (for `hr/` tier).** CSV of `t, bpm` on the accelerometer's clock, one row per reading. The `hr/` tier is trained with sparse-HR (5–10 min sampling) and full-HR dropout augmentations, so missing HR intervals degrade gracefully; if no HR is ever available, prefer `nohr/`.
 - **Missing data.** Leave gaps as gaps; never fill them with zeros or synthetic rows. Epochs with no samples are masked to wake (`p_sleep = 0`) and zeroed in the TCN.

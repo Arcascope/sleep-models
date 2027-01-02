@@ -722,7 +722,9 @@ _US_THRESHOLD = 1e14
 _MS_THRESHOLD = 1e11
 
 
-def read_accelerometer(path: Path | str, time_unit: str | None = None) -> np.ndarray:
+def read_accelerometer(
+    path: Path | str, time_unit: str | None = None, g: float = 1.0
+) -> np.ndarray:
     """Read ``t, x, y, z`` columns from a comma- or whitespace-separated file.
 
     A single header row is skipped. Extra columns after the fourth are ignored.
@@ -733,9 +735,15 @@ def read_accelerometer(path: Path | str, time_unit: str | None = None) -> np.nda
     - otherwise a first timestamp ≥ 1e14 means microseconds, and ≥ 1e11
       milliseconds, as Unix times in seconds are far below both;
     - otherwise seconds.
+
+    ``g`` is the file's reading of 1 g, such as ``9.81`` for m/s² or ``1000``
+    for milli-g; x, y and z are divided by ``g``, so the returned acceleration
+    is in g. ``g`` must be finite and > 0.
     """
     if time_unit is not None and time_unit not in TIME_UNITS:
         raise ValueError(f"time_unit must be one of {sorted(TIME_UNITS)}; got {time_unit!r}")
+    if not (math.isfinite(g) and g > 0):
+        raise ValueError(f"g must be finite and > 0; got {g!r}")
     path = Path(path)
     with path.open() as handle:
         first = handle.readline()
@@ -747,6 +755,7 @@ def read_accelerometer(path: Path | str, time_unit: str | None = None) -> np.nda
     if time_unit is None:
         time_unit = _detect_time_unit(first.split(delimiter)[0] if header else None, accel)
     accel[:, 0] *= TIME_UNITS[time_unit]
+    accel[:, 1:] /= g
     return accel
 
 
@@ -906,6 +915,7 @@ def predict_files(
     ggir_error_fails: bool = False,
     hypnogram: bool = False,
     time_unit: str | None = None,
+    g: float = 1.0,
     argmax: bool = False,
 ) -> list[Path]:
     """Write ``<output_dir>/<input stem>.csv`` per input, one CSV containing per-subject 
@@ -916,7 +926,8 @@ def predict_files(
     their ``tst_minutes`` into a mean, standard error and deciles. With ``hypnogram``, a
     ``<stem>.png`` hypnogram is saved beside each prediction. ``time_unit`` is
     the inputs' timestamp unit, detected per file when ``None``; see
-    :func:`read_accelerometer`. ``argmax`` is as in :func:`predict`.
+    :func:`read_accelerometer`, and ``g`` is as there. ``argmax`` is as in
+    :func:`predict`.
     """
     predictor = load_predictor(bundle_dir)
     output_dir = Path(output_dir)
@@ -924,7 +935,7 @@ def predict_files(
     summaries = []
     for path in map(Path, inputs):
         result = predictor.predict(
-            read_accelerometer(path, time_unit),
+            read_accelerometer(path, time_unit, g),
             origin,
             return_gap_head=return_gap_head,
             ggir_sleep_filter=ggir_sleep_filter,
